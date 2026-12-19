@@ -1,0 +1,59 @@
+name: Enforce Main Source Branch
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions: {}
+
+jobs:
+  enforce-main-source-branch:
+    name: enforce-main-source-branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify pull request targets main from an authorized same-repo branch
+        # Zero repository checkout: inspects pull request metadata purely via step env.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          PR_USER_TYPE: ${{ github.event.pull_request.user.type }}
+          PR_USER_LOGIN: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+
+          echo "Evaluating pull request source policy:"
+          echo "  BASE_REPO=${BASE_REPO}"
+          echo "  HEAD_REPO=${HEAD_REPO}"
+          echo "  BASE_REF=${BASE_REF}"
+          echo "  HEAD_REF=${HEAD_REF}"
+          echo "  PR_USER_TYPE=${PR_USER_TYPE}"
+          echo "  PR_USER_LOGIN=${PR_USER_LOGIN}"
+
+          if [[ "$BASE_REF" != "main" ]]; then
+            echo "::error::Expected base branch 'main', got '${BASE_REF}'."
+            exit 1
+          fi
+
+          if [[ -z "$HEAD_REPO" || "$HEAD_REPO" != "$BASE_REPO" ]]; then
+            echo "::error::Pull requests into 'main' from forks or deleted repositories are forbidden (head='${HEAD_REPO}', base='${BASE_REPO}'). Target 'devel' instead."
+            exit 1
+          fi
+
+          if [[ "$HEAD_REF" == "devel" ]]; then
+            echo "PASS: Promotion pull request from same-repository 'devel' into 'main' is authorized."
+            exit 0
+          fi
+
+          # Allow automated release-please PRs targeting main ONLY when authored by a Bot
+          # (e.g., GitHub App bot or github-actions[bot]); arbitrary human branches—even if
+          # named release-please--branches--main—have PR_USER_TYPE=User and are rejected.
+          if [[ "$HEAD_REF" == "release-please--branches--main" && "$PR_USER_TYPE" == "Bot" ]]; then
+            echo "PASS: Bot-authored release-please PR ('${PR_USER_LOGIN}') targeting 'main' is authorized."
+            exit 0
+          fi
+
+          echo "::error::Pull requests into 'main' MUST originate from same-repository 'devel' (or bot-authored 'release-please--branches--main'). Found head='${HEAD_REF}', user_type='${PR_USER_TYPE}'."
+          exit 1

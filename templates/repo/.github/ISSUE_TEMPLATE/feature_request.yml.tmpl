@@ -1,0 +1,42 @@
+name: Feature Request
+description: Propose a new capability, workflow enhancement, or improvement for {{OWNER}}/{{REPO}}.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share your feature proposal for `{{OWNER}}/{{REPO}}`. Clear problem statements help `@{{CODEOWNER}}` evaluate scope and security impact quickly.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What problem or limitation are you trying to solve?
+      placeholder: I am trying to... but currently...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the desired behavior, interface, or workflow.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you considered.
+    validations:
+      required: false
+
+  - type: textarea
+    id: security_impact
+    attributes:
+      label: Security & supply-chain considerations
+      description: Does this introduce new dependencies, permissions, network calls, or workflow triggers?
+    validations:
+      required: false

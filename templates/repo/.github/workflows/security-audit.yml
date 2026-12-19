@@ -1,0 +1,197 @@
+name: Workflow Security Audit
+
+on:
+  pull_request:
+    branches:
+      - main
+      - devel
+  push:
+    branches:
+      - main
+      - devel
+
+permissions: {}
+
+jobs:
+  workflow-security-audit:
+    name: workflow-security-audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint action SHA pinning with ratchet
+        uses: sethvargo/ratchet@9ca118155b0f79464185703a50da367e111107cd # ratchet:sethvargo/ratchet@v0.12.0
+        with:
+          files: '.github/workflows/*.yml'
+          version: 'v0.12.0'
+
+      - name: Enforce GitHub Security Lab workflow invariants
+        run: |
+          set -euo pipefail
+
+          # Construct banned token patterns dynamically so this audit step does not
+          # self-match simple static greps scanning workflow files.
+          BANNED_PRT="pull_request""_target"
+          BANNED_WFR="workflow""_run"
+          BANNED_IC="issue""_comment"
+          CHECKOUT_ACT="actions""/checkout"
+          DANGEROUS_EXPR_RE='[$][{][{]([^}]|[}][^}])*(github[.]event[.]|github[.]head_ref|inputs[.]|secrets[.])([^}]|[}][^}])*[}][}]'
+
+          shopt -s nullglob
+          workflows=(.github/workflows/*.yml .github/workflows/*.yaml)
+          if [[ "${#workflows[@]}" -eq 0 ]]; then
+            echo "::error::No workflow files found under .github/workflows/."
+            exit 1
+          fi
+
+          failures=0
+
+          for wf in "${workflows[@]}"; do
+            echo "Auditing ${wf}..."
+
+            # 1. Ban privileged fork trigger and workflow chaining trigger
+            if grep -Eq "^[[:space:]]*(${BANNED_PRT}|${BANNED_WFR})([[:space:]]*:|$)" "$wf"; then
+              echo "::error file=${wf}::Disallowed privileged workflow trigger detected."
+              failures=$((failures + 1))
+            fi
+
+            # 2. Ban issue comment trigger combined with repository checkout
+            if grep -Eq "^[[:space:]]*${BANNED_IC}([[:space:]]*:|$)" "$wf" && grep -q "${CHECKOUT_ACT}" "$wf"; then
+              echo "::error file=${wf}::Disallowed comment-triggered repository checkout detected."
+              failures=$((failures + 1))
+            fi
+
+            # 3. Require top-level deny-all permissions: {} and ban read-all/write-all
+            if ! grep -Eq '^permissions:[[:space:]]*\{\}[[:space:]]*(#.*)?$' "$wf"; then
+              echo "::error file=${wf}::Missing top-level 'permissions: {}' declaration."
+              failures=$((failures + 1))
+            fi
+            if grep -Eq '^[[:space:]]*permissions:[[:space:]]*(read-all|write-all)\b' "$wf"; then
+              echo "::error file=${wf}::Broad 'read-all' or 'write-all' permissions are forbidden."
+              failures=$((failures + 1))
+            fi
+
+            # 4. Require persist-credentials: false on every checkout step
+            if ! awk -v chk="${CHECKOUT_ACT}" '
+              BEGIN { in_chk = 0; indent = -1; has_persist = 0; failed = 0 }
+              {
+                line = $0
+                if (in_chk) {
+                  if (line ~ /^[[:space:]]*$/ || line ~ /^[[:space:]]*#/) { next }
+                  match(line, /^[[:space:]]*/)
+                  cur = RLENGTH
+                  if (cur < indent || (line ~ /^[[:space:]]*-[[:space:]]+/ && cur <= indent)) {
+                    if (!has_persist) {
+                      printf "::error file=%s,line=%d::Checkout step missing persist-credentials: false.\n", FILENAME, chk_line > "/dev/stderr"
+                      failed = 1
+                    }
+                    in_chk = 0
+                  } else if (line ~ /persist-credentials:[[:space:]]*false([[:space:]]*(#.*)?)?$/) {
+                    has_persist = 1
+                  }
+                }
+                if (line ~ "uses:[[:space:]]*" chk "@") {
+                  if (line ~ /# security:persist-credentials-required/) { next }
+                  in_chk = 1
+                  chk_line = FNR
+                  has_persist = 0
+                  if (line ~ /^[[:space:]]*-[[:space:]]+/) {
+                    match(line, /^[[:space:]]*-[[:space:]]+/)
+                    indent = RLENGTH
+                  } else {
+                    match(line, /^[[:space:]]*/)
+                    indent = RLENGTH
+                  }
+                }
+              }
+              END {
+                if (in_chk && !has_persist) {
+                  printf "::error file=%s,line=%d::Checkout step missing persist-credentials: false.\n", FILENAME, chk_line > "/dev/stderr"
+                  failed = 1
+                }
+                exit failed
+              }
+            ' "$wf"; then
+              failures=$((failures + 1))
+            fi
+
+            # 5. Ban dangerous expression interpolation inside run: blocks
+            if ! awk -v re="${DANGEROUS_EXPR_RE}" '
+              BEGIN { in_run = 0; run_indent = -1; failed = 0 }
+              {
+                line = $0
+                if (in_run) {
+                  if (line ~ /^[[:space:]]*$/) { next }
+                  match(line, /^[[:space:]]*/)
+                  cur = RLENGTH
+                  if (cur <= run_indent) {
+                    in_run = 0
+                  } else {
+                    if (line ~ re) {
+                      printf "::error file=%s,line=%d::Unsafe expression interpolation inside run: block.\n", FILENAME, FNR > "/dev/stderr"
+                      failed = 1
+                    }
+                    next
+                  }
+                }
+                if (line ~ /^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*[|>][-+]?[[:space:]]*(#.*)?$/) {
+                  in_run = 1
+                  if (line ~ /^[[:space:]]*-[[:space:]]+/) {
+                    match(line, /^[[:space:]]*-[[:space:]]+/)
+                    run_indent = RLENGTH
+                  } else {
+                    match(line, /^[[:space:]]*/)
+                    run_indent = RLENGTH
+                  }
+                } else if (line ~ /^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]+/) {
+                  if (line ~ re) {
+                    printf "::error file=%s,line=%d::Unsafe expression interpolation in single-line run: step.\n", FILENAME, FNR > "/dev/stderr"
+                    failed = 1
+                  }
+                }
+              }
+              END { exit failed }
+            ' "$wf"; then
+              failures=$((failures + 1))
+            fi
+
+            # 6. Defense-in-depth 40-char SHA check on all non-local uses: lines
+            while IFS= read -r uses_line; do
+              ref="${uses_line#*uses:}"
+              ref="${ref#"${ref%%[![:space:]]*}"}"
+              # Ignore local composite actions (./...)
+              if [[ "$ref" == ./* ]]; then
+                continue
+              fi
+              # Strip inline comment for ref check
+              ref_no_comment="${ref%%#*}"
+              ref_no_comment="${ref_no_comment%"${ref_no_comment##*[![:space:]]}"}"
+              ref_no_comment="${ref_no_comment%\"}"
+              ref_no_comment="${ref_no_comment#\"}"
+              ref_no_comment="${ref_no_comment%\'}"
+              ref_no_comment="${ref_no_comment#\'}"
+              # Allow digest-pinned docker:// images (sha256)
+              if [[ "$ref_no_comment" =~ ^docker://.+@sha256:[0-9a-f]{64}$ ]]; then
+                continue
+              fi
+              if [[ "$ref_no_comment" =~ @[0-9a-f]{40}$ ]]; then
+                continue
+              fi
+              if [[ "$uses_line" == *"# ratchet:exclude"* && "$ref_no_comment" =~ ^slsa-framework/actions/\.github/workflows/[A-Za-z0-9_.-]+\.yml@v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                continue
+              fi
+              echo "::error file=${wf}::Unpinned action reference detected: ${uses_line}"
+              failures=$((failures + 1))
+            done < <(grep -E '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+' "$wf" || true)
+          done
+
+          if [[ "$failures" -gt 0 ]]; then
+            echo "::error::Workflow security audit failed with ${failures} violation(s)."
+            exit 1
+          fi
+          echo "PASS: All ${#workflows[@]} workflow file(s) passed GitHub Security Lab checks."

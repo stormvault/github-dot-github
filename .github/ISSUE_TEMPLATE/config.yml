@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: "https://github.com/stormvault/github-dot-github/security/advisories/new"
+    about: Privately report security vulnerabilities without creating a public issue.
+  - name: Questions & General Support
+    url: "https://github.com/stormvault/github-dot-github/discussions"
+    about: Ask usage questions or start a discussion with the community.

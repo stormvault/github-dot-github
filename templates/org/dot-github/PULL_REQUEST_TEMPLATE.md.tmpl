@@ -1,0 +1,19 @@
+## Summary
+
+<!-- Describe what this pull request changes and why. -->
+
+## Target Branch & Commit Hygiene
+
+- [ ] Targets the repository's integration branch (`devel`, or `main` ONLY for authorized promotion PRs via Merge Commit)
+- [ ] Commits / PR title follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`, `test:`)
+- [ ] Commits are signed (GPG or SSH)
+
+## Security & Quality Checklist
+
+- [ ] No hardcoded secrets, tokens, credentials, or personal handles
+- [ ] Any workflow changes declare top-level `permissions: {}`, set `persist-credentials: false`, pin actions to 40-char commit SHAs (`# ratchet:...`), and avoid unsafe expressions in `run:` blocks
+- [ ] Relevant tests and linters pass locally
+
+## Review
+
+Primary organization maintainer / default reviewer: `@{{CODEOWNER}}` (or repository-specific CODEOWNERS).

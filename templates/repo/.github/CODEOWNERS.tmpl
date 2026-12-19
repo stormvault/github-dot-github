@@ -1,0 +1,15 @@
+# Global CODEOWNERS for {{OWNER}}/{{REPO}}
+# Evaluated from the PR base branch. Last matching rule wins.
+# Owners MUST have explicit repository write access (visible teams or users).
+
+# Default global owner for all files in the repository
+* @{{CODEOWNER}}
+
+# Explicit self-protection for GitHub governance, workflows, and release configs
+/.github/ @{{CODEOWNER}}
+/.github/CODEOWNERS @{{CODEOWNER}}
+/.github/workflows/ @{{CODEOWNER}}
+/release-please-config.json @{{CODEOWNER}}
+/release-please-config-beta.json @{{CODEOWNER}}
+/.release-please-manifest.json @{{CODEOWNER}}
+/.release-please-manifest-beta.json @{{CODEOWNER}}

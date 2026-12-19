@@ -1,0 +1,26 @@
+# Contributing to {{ORG}} Repositories
+
+> This default organization Contributing Guide applies to all repositories owned by `{{ORG}}` unless overridden by a repository-local `CONTRIBUTING.md`.
+
+## Branching & Pull Request Workflow
+
+1. **Check the repository's default branch:** Standard `{{ORG}}` repositories use a dual-branch topology (`devel` as the default integration branch; `main` as the protected production branch). Always target **`devel`** for features, bug fixes, and maintenance PRs unless the repository specifies otherwise.
+2. **Keep history clean & signed:**
+   - Cut feature/epic branches from `devel` (`git switch -c feat/<topic> devel`).
+   - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `feat!:`, `chore:`, `docs:`, `ci:`, `refactor:`, `test:`).
+   - Sign commits with SSH or GPG keys.
+   - Never force-push protected branches (`main`, `devel`) or release tags (`v*`).
+3. **Promoting `devel` -> `main`:** Always use a **Merge Commit** (never squash-merge `devel` into `main`) and sync `main` back into `devel` immediately after production releases.
+
+## GitHub Actions & Supply-Chain Hygiene
+
+All workflow modifications across `{{ORG}}` MUST comply with GitHub Security Lab standards:
+
+- Declare top-level `permissions: {}` and minimal per-job permissions.
+- Pin every third-party `uses:` action to a 40-character commit SHA with `# ratchet:<owner>/<action>@<tag>`.
+- Pass `persist-credentials: false` on every `actions/checkout` step.
+- Never use `pull_request_target`, untrusted `workflow_run` execution, or `${{ github.event.* }}` / `${{ github.head_ref }}` / `${{ inputs.* }}` / `${{ secrets.* }}` inside `run:` blocks.
+
+## Governance & Code of Conduct
+
+All pull requests are reviewed by repository CODEOWNERS (organization maintainer: `@{{CODEOWNER}}`). Participation is governed by our [Code of Conduct](CODE_OF_CONDUCT.md).

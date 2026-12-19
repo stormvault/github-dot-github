@@ -1,0 +1,30 @@
+<!--
+  Member-Only Organization Profile README for {{ORG}}.
+
+  CRITICAL VISIBILITY REQUIREMENT:
+  This repository (`.github-private`) MUST have `private` visibility — NOT `internal`
+  and NOT `public`!
+  - Setting visibility to `internal` does NOT render the member-only org profile README.
+  - Naming a repository `.github-private` does NOT automatically enforce `private`
+    visibility; administrators MUST explicitly keep repository visibility set to `private`.
+-->
+
+# {{ORG}} — Internal Member Overview
+
+> **Visibility Notice:** This repository (`{{ORG}}/.github-private`) **must remain `private`** (not `internal` or `public`) for GitHub to display this member-only organization profile README exclusively to organization members.
+
+Welcome to the internal engineering hub for **{{ORG}}** members.
+
+## Internal Operations & Governance
+
+- **Organization Maintainer / Security Lead:** `@{{CODEOWNER}}`
+- **Public Community Defaults:** Managed in `{{ORG}}/.github` (public repository).
+- **Private Internal Agents:** Custom internal Copilot agents live under `agents/` at the root of this `.github-private` repository.
+- **Enterprise Managed Settings (if applicable):** `copilot/managed-settings.json` may also be hosted in a designated governance repository (keep visibility `private` if also serving this member-only profile README).
+
+## Member Security Reminders
+
+1. **Private Repository Fork & Actions Controls:** Never enable `run_workflows_from_fork_pull_requests`, `send_write_tokens_to_workflows`, or `send_secrets_and_variables` on private repositories.
+2. **Plan-Aware Protection Checks:** On GitHub Free private repositories, branch rulesets require upgrading to GitHub Pro/Team/Enterprise (and required environment reviewers on private repos require Enterprise). Verify protection status before shipping sensitive code.
+3. **Commit Signing & Zero Secrets:** Always sign commits (SSH/GPG), run secret scanning before pushing, and use short-lived GitHub App tokens or OIDC instead of classic PATs.
+4. **Incident & Expungement Protocol:** Follow the Safe Expunging Process in `SECURITY.md` — revoke compromised secrets immediately before performing any audited history rewrite.

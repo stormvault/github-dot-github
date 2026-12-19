@@ -1,0 +1,15 @@
+# Global CODEOWNERS for stormvault/github-dot-github
+# Evaluated from the PR base branch. Last matching rule wins.
+# Owners MUST have explicit repository write access (visible teams or users).
+
+# Default global owner for all files in the repository
+* @ncouture
+
+# Explicit self-protection for GitHub governance, workflows, and release configs
+/.github/ @ncouture
+/.github/CODEOWNERS @ncouture
+/.github/workflows/ @ncouture
+/release-please-config.json @ncouture
+/release-please-config-beta.json @ncouture
+/.release-please-manifest.json @ncouture
+/.release-please-manifest-beta.json @ncouture

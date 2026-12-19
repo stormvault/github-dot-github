@@ -1,0 +1,12 @@
+{
+  "name": "Hardened CI (Security Lab + Ratchet)",
+  "description": "Least-privilege CI starter workflow with top-level deny-all permissions, persist-credentials: false, and 100% 40-char SHA-pinned GitHub Actions.",
+  "iconName": "octicon shield-check",
+  "categories": [
+    "Continuous integration",
+    "Security"
+  ],
+  "filePatterns": [
+    "\\.github/workflows/.*\\.ya?ml$"
+  ]
+}

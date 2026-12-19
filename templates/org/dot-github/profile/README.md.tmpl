@@ -1,0 +1,26 @@
+<!--
+  Public Organization Overview Profile README for {{ORG}}.
+  IMPORTANT: This file MUST reside at profile/README.md inside a PUBLIC repository
+  named `.github` owned by {{ORG}}. (Public org profile READMEs are not supported
+  on Enterprise Managed Users / EMU.)
+-->
+
+# Welcome to {{ORG}}
+
+Welcome to the official GitHub organization for **{{ORG}}**.
+
+## Engineering & Security Standards
+
+All repositories maintained under `{{ORG}}` follow hardened GitHub governance and supply-chain security practices:
+
+- **Dual-Branch Lifecycle:** Active integration occurs on `devel` (automated beta prereleases `vX.Y.Z-beta.N`); `main` is strictly protected and accepts promotions only from `devel`.
+- **Immutable CI/CD Pinning:** GitHub Actions workflows declare top-level deny-all `permissions: {}`, disable persisted checkout credentials (`persist-credentials: false`), and pin 100% of third-party actions to immutable 40-character commit SHAs.
+- **Cryptographic Provenance:** Release artifacts include SLSA v1.2 build provenance attestations verifiable via `gh attestation verify`.
+- **Default Community Health:** Repositories without local overrides automatically inherit `{{ORG}}`'s organization-wide `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`, `FUNDING.yml`, `PULL_REQUEST_TEMPLATE.md`, and `ISSUE_TEMPLATE/`.
+
+## Getting Involved
+
+- **Contributing:** See our organization-wide [Contributing Guidelines](../CONTRIBUTING.md).
+- **Support & Discussions:** Start a conversation in [{{ORG}} Discussions](https://github.com/orgs/{{ORG}}/discussions) or check [SUPPORT.md](../SUPPORT.md).
+- **Security Reporting:** Report vulnerabilities privately following [SECURITY.md](../SECURITY.md).
+- **Primary Maintainer:** `@{{CODEOWNER}}`
