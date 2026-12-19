@@ -1,0 +1,35 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "github-dot-github",
+  "displayName": "GitHub .github",
+  "version": "0.1.0",
+  "description": "Provision, harden, and audit GitHub .github directories, org defaults, and dual-branch release-please CI/CD pipelines with SHA pinning and SLSA v1.2.",
+  "logo": ".github/banner.svg",
+  "skills": [
+    "."
+  ],
+  "suggestedPrompts": [
+    "Initialize a hardened dual-branch GitHub repository with release-please and SLSA v1.2",
+    "Retrofit and audit this repository's .github governance and workflow security",
+    "Provision a public .github or private .github-private organization repository"
+  ],
+  "author": {
+    "name": "stormvault",
+    "url": "https://github.com/stormvault"
+  },
+  "homepage": "https://github.com/stormvault/github-dot-github",
+  "repository": "https://github.com/stormvault/github-dot-github",
+  "license": "MIT",
+  "keywords": [
+    "github",
+    "dot-github",
+    "github-actions",
+    "security",
+    "slsa",
+    "release-please",
+    "ratchet",
+    "ci-cd",
+    "governance",
+    "rulesets"
+  ]
+}
