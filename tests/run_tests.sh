@@ -1376,6 +1376,302 @@ EOF
   fi
 }
 
+# ---------------------------------------------------------------------------
+# SUITE 7: Plugin Manifest Logo & README Local Banner Asset Verification
+# ---------------------------------------------------------------------------
+validate_svg_file() {
+  local svg_path="$1"
+  if [[ ! -f "$svg_path" || ! -s "$svg_path" ]]; then
+    return 1
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$svg_path" <<'PYEOF'
+import sys
+import xml.etree.ElementTree as ET
+
+path = sys.argv[1]
+try:
+    tree = ET.parse(path)
+except Exception as exc:
+    print(f"XML parse error in {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+root = tree.getroot()
+local_name = root.tag.split("}", 1)[-1]
+if local_name != "svg":
+    print(f"Expected <svg> root element in {path}, got {root.tag}", file=sys.stderr)
+    sys.exit(1)
+
+view_box = (root.attrib.get("viewBox") or "").strip()
+parts = view_box.replace(",", " ").split()
+if len(parts) != 4:
+    print(f"Missing or malformed viewBox in {path}: {view_box!r}", file=sys.stderr)
+    sys.exit(1)
+try:
+    nums = [float(p) for p in parts]
+except ValueError:
+    print(f"Non-numeric viewBox in {path}: {view_box!r}", file=sys.stderr)
+    sys.exit(1)
+if nums[2] <= 0 or nums[3] <= 0:
+    print(f"Non-positive viewBox dimensions in {path}: {view_box!r}", file=sys.stderr)
+    sys.exit(1)
+
+for elem in root.iter():
+    if elem.tag.split("}", 1)[-1].lower() == "script":
+        print(f"Disallowed <script> element found in SVG {path}", file=sys.stderr)
+        sys.exit(1)
+PYEOF
+  else
+    grep -q '<svg' "$svg_path" && grep -q '</svg>' "$svg_path" && ! grep -qi '<script' "$svg_path"
+  fi
+}
+
+is_safe_relative_asset_path() {
+  local rel="$1"
+  if [[ -z "$rel" || "$rel" == /* ]]; then
+    return 1
+  fi
+  if [[ "$rel" == ".." || "$rel" == ../* || "$rel" == */.. || "$rel" == */../* ]]; then
+    return 1
+  fi
+  return 0
+}
+
+validate_plugin_and_readme_assets() {
+  local target_root="$1"
+  local manifest="${target_root}/.antigravity-plugin/plugin.json"
+  local readme="${target_root}/README.md"
+
+  if [[ -f "$manifest" ]]; then
+    if ! jq empty "$manifest" >/dev/null 2>&1; then
+      echo "Invalid JSON in ${manifest}" >&2
+      return 1
+    fi
+    local logo_type=""
+    logo_type="$(jq -r 'if has("logo") and .logo != null then (.logo | type) else "absent" end' "$manifest")"
+    if [[ "$logo_type" != "absent" && "$logo_type" != "string" ]]; then
+      echo "Invalid non-string plugin logo field (type=${logo_type}) in ${manifest}" >&2
+      return 1
+    fi
+    local logo_path=""
+    if [[ "$logo_type" == "string" ]]; then
+      logo_path="$(jq -r '.logo' "$manifest")"
+      if ! is_safe_relative_asset_path "$logo_path"; then
+        echo "Unsafe plugin logo path: ${logo_path}" >&2
+        return 1
+      fi
+      local resolved_logo="${target_root}/${logo_path}"
+      if [[ ! -f "$resolved_logo" || ! -s "$resolved_logo" ]]; then
+        echo "Missing or empty plugin logo asset: ${logo_path}" >&2
+        return 1
+      fi
+      if [[ "$logo_path" == *.svg ]]; then
+        if ! validate_svg_file "$resolved_logo"; then
+          return 1
+        fi
+      fi
+    fi
+  fi
+
+  if [[ -f "$readme" ]]; then
+    local -a img_paths=()
+    local img=""
+    if command -v python3 >/dev/null 2>&1; then
+      while IFS= read -r img; do
+        [[ -n "$img" ]] || continue
+        img_paths+=("$img")
+      done < <(python3 - "$readme" <<'PYEOF'
+import re, sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    lines = fh.read().splitlines()
+
+in_fence = False
+fence_char = ""
+inline_code_re = re.compile(r"`[^`]*`")
+img_re = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+
+for line in lines:
+    stripped = line.lstrip()
+    if not in_fence and (stripped.startswith("```") or stripped.startswith("~~~")):
+        in_fence = True
+        fence_char = stripped[:3]
+        continue
+    if in_fence:
+        if stripped.startswith(fence_char):
+            in_fence = False
+        continue
+    scrubbed = inline_code_re.sub("", line)
+    for match in img_re.finditer(scrubbed):
+        raw = match.group(1).strip()
+        if raw.startswith("<") and ">" in raw:
+            target = raw[1:raw.index(">")].strip()
+        else:
+            target = raw.split()[0]
+        target = target.split("#", 1)[0].split("?", 1)[0]
+        if not target or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+            continue
+        print(target)
+PYEOF
+      )
+    else
+      while IFS= read -r img; do
+        [[ -n "$img" ]] || continue
+        case "$img" in
+          http://*|https://*|data:*) continue ;;
+        esac
+        img_paths+=("$img")
+      done < <(grep -oE '!\[[^]]*\]\([^)]+\)' "$readme" | sed -E 's/^!\[[^]]*\]\(([^) #?]+).*\)$/\1/' || true)
+    fi
+
+    for img in "${img_paths[@]}"; do
+      if ! is_safe_relative_asset_path "$img"; then
+        echo "Unsafe README image path: ${img}" >&2
+        return 1
+      fi
+      local resolved_img="${target_root}/${img}"
+      if [[ ! -f "$resolved_img" || ! -s "$resolved_img" ]]; then
+        echo "Missing or empty README image asset: ${img}" >&2
+        return 1
+      fi
+      if [[ "$img" == *.svg ]]; then
+        if ! validate_svg_file "$resolved_img"; then
+          return 1
+        fi
+      fi
+    done
+  fi
+
+  return 0
+}
+
+test_suite_7_plugin_and_banner_assets() {
+  t_section "Suite 7: Plugin manifest logo & README local banner asset verification"
+
+  local manifest="${SKILL_ROOT}/.antigravity-plugin/plugin.json"
+  if [[ -f "$manifest" ]]; then
+    if validate_plugin_and_readme_assets "${SKILL_ROOT}"; then
+      t_pass "7a. .antigravity-plugin/plugin.json logo and README local image assets validated cleanly"
+    else
+      t_fail "7a. Plugin manifest logo or README image asset validation failed on repository root"
+    fi
+
+    local declared_logo=""
+    declared_logo="$(jq -r '.logo // empty' "$manifest")"
+    if [[ -n "$declared_logo" && -f "${SKILL_ROOT}/README.md" ]] && \
+       grep -Fq "(${declared_logo})" "${SKILL_ROOT}/README.md"; then
+      t_pass "7a. README.md embeds the plugin manifest logo asset (${declared_logo})"
+    else
+      t_fail "7a. README.md does not embed declared plugin logo asset '${declared_logo}'"
+    fi
+  else
+    t_skip "7a. .antigravity-plugin/plugin.json not present in SKILL_ROOT; skipped live repo manifest check"
+  fi
+
+  local valid_svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640"><rect width="1280" height="640" fill="#0d1117"/></svg>'
+
+  # 7b. Sandbox positive: valid plugin manifest logo + README banner + external URL + fenced code block
+  local pos_dir="${SANDBOX_DIR}/asset-pos"
+  mkdir -p "${pos_dir}/.antigravity-plugin" "${pos_dir}/.github"
+  printf '%s\n' "$valid_svg" > "${pos_dir}/.github/banner.svg"
+  cat > "${pos_dir}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  cat > "${pos_dir}/README.md" <<'EOF'
+# Demo Skill
+
+![Demo Banner](.github/banner.svg)
+![Remote Badge](https://example.invalid/badge.svg)
+
+```markdown
+![Ignored Fenced Image](.github/does-not-exist.svg)
+```
+EOF
+  if validate_plugin_and_readme_assets "$pos_dir" >/dev/null 2>&1; then
+    t_pass "7b. Valid plugin logo SVG, README image, external URL, and fenced code block passed"
+  else
+    t_fail "7b. Valid sandbox plugin/README fixture should have PASSED"
+  fi
+
+  # 7c. Negative: missing logo file referenced by plugin.json
+  local neg_missing="${SANDBOX_DIR}/asset-neg-missing"
+  mkdir -p "${neg_missing}/.antigravity-plugin"
+  cat > "${neg_missing}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/missing-banner.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_missing" >/dev/null 2>&1; then
+    t_fail "7c. Missing plugin logo asset should FAIL closed"
+  else
+    t_pass "7c. Missing plugin logo asset failed closed"
+  fi
+
+  # 7d. Negative: empty 0-byte SVG logo file
+  local neg_empty="${SANDBOX_DIR}/asset-neg-empty"
+  mkdir -p "${neg_empty}/.antigravity-plugin" "${neg_empty}/.github"
+  : > "${neg_empty}/.github/banner.svg"
+  cat > "${neg_empty}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_empty" >/dev/null 2>&1; then
+    t_fail "7d. Empty 0-byte SVG logo should FAIL closed"
+  else
+    t_pass "7d. Empty 0-byte SVG logo failed closed"
+  fi
+
+  # 7e. Negative: malformed XML in SVG logo
+  local neg_xml="${SANDBOX_DIR}/asset-neg-xml"
+  mkdir -p "${neg_xml}/.antigravity-plugin" "${neg_xml}/.github"
+  printf '<svg viewBox="0 0 100 100"><g></svg>\n' > "${neg_xml}/.github/banner.svg"
+  cat > "${neg_xml}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_xml" >/dev/null 2>&1; then
+    t_fail "7e. Malformed XML SVG logo should FAIL closed"
+  else
+    t_pass "7e. Malformed XML SVG logo failed closed"
+  fi
+
+  # 7f. Negative: disallowed <script> element inside SVG
+  local neg_script="${SANDBOX_DIR}/asset-neg-script"
+  mkdir -p "${neg_script}/.antigravity-plugin" "${neg_script}/.github"
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><script>alert(1)</script></svg>\n' > "${neg_script}/.github/banner.svg"
+  cat > "${neg_script}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_script" >/dev/null 2>&1; then
+    t_fail "7f. SVG containing <script> tag should FAIL closed"
+  else
+    t_pass "7f. SVG containing <script> tag failed closed"
+  fi
+
+  # 7g. Negative: path traversal in plugin.json logo
+  local neg_trav="${SANDBOX_DIR}/asset-neg-traversal"
+  mkdir -p "${neg_trav}/.antigravity-plugin"
+  printf '%s\n' "$valid_svg" > "${SANDBOX_DIR}/outside.svg"
+  cat > "${neg_trav}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":"../outside.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_trav" >/dev/null 2>&1; then
+    t_fail "7g. Path traversal in plugin.json logo should FAIL closed"
+  else
+    t_pass "7g. Path traversal in plugin.json logo failed closed"
+  fi
+
+  # 7h. Negative: broken local image reference in README.md
+  local neg_readme="${SANDBOX_DIR}/asset-neg-readme"
+  mkdir -p "${neg_readme}"
+  cat > "${neg_readme}/README.md" <<'EOF'
+# Broken README
+
+![Broken Banner](.github/does-not-exist.svg)
+EOF
+  if validate_plugin_and_readme_assets "$neg_readme" >/dev/null 2>&1; then
+    t_fail "7h. Broken local README image reference should FAIL closed"
+  else
+    t_pass "7h. Broken local README image reference failed closed"
+  fi
+}
+
 main() {
   test_suite_1_shellcheck
   test_suite_2_json
@@ -1383,6 +1679,7 @@ main() {
   test_suite_4_zero_hardcoding
   test_suite_5_sha_pinning_templates
   test_suite_6_sandbox
+  test_suite_7_plugin_and_banner_assets
 
   printf '\n========================================\n'
   printf 'Test Summary: PASS=%d FAIL=%d SKIP=%d\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
