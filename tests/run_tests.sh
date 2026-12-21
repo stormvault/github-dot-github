@@ -1379,6 +1379,89 @@ EOF
 # ---------------------------------------------------------------------------
 # SUITE 7: Plugin Manifest Logo & README Local Banner Asset Verification
 # ---------------------------------------------------------------------------
+is_svg_asset_path() {
+  local lower=""
+  lower="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  [[ "$lower" == *.svg ]]
+}
+
+normalize_relative_asset_path() {
+  local p="$1"
+  while [[ "$p" == ./* ]]; do
+    p="${p#./}"
+  done
+  while [[ "$p" == *//* ]]; do
+    p="${p//\/\//\/}"
+  done
+  printf '%s' "$p"
+}
+
+is_safe_relative_asset_path() {
+  local rel="$1"
+  if [[ -z "$rel" || "$rel" == /* || "$rel" == *\\* || "$rel" == *$'\n'* || "$rel" == *$'\r'* ]]; then
+    return 1
+  fi
+  if [[ "$rel" =~ ^[[:space:]]*$ || "$rel" =~ ^[A-Za-z]: ]]; then
+    return 1
+  fi
+  if [[ "$rel" == "." || "$rel" == ".." || "$rel" == ../* || "$rel" == */.. || "$rel" == */../* ]]; then
+    return 1
+  fi
+  return 0
+}
+
+canonicalize_existing_path() {
+  local target="$1"
+  if command -v realpath >/dev/null 2>&1; then
+    realpath "$target" 2>/dev/null && return 0
+  fi
+  if command -v readlink >/dev/null 2>&1; then
+    readlink -f "$target" 2>/dev/null && return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$target" 2>/dev/null && return 0
+  fi
+  if [[ -L "$target" ]]; then
+    return 1
+  fi
+  local dir_part="" base_part=""
+  dir_part="$(dirname "$target")"
+  base_part="$(basename "$target")"
+  (cd "$dir_part" && printf '%s/%s\n' "$(pwd -P)" "$base_part")
+}
+
+resolve_contained_asset_path() {
+  local target_root="$1"
+  local rel="$2"
+
+  if ! is_safe_relative_asset_path "$rel"; then
+    echo "Unsafe relative asset path: ${rel}" >&2
+    return 1
+  fi
+
+  local root_real=""
+  root_real="$(cd "$target_root" && pwd -P)"
+  local candidate="${target_root}/${rel}"
+
+  if [[ ! -f "$candidate" || ! -s "$candidate" ]]; then
+    echo "Missing or empty asset: ${rel}" >&2
+    return 1
+  fi
+
+  local file_real=""
+  if ! file_real="$(canonicalize_existing_path "$candidate")" || [[ -z "$file_real" ]]; then
+    echo "Failed to canonicalize asset path: ${rel}" >&2
+    return 1
+  fi
+
+  if [[ "$file_real" != "${root_real}/"* ]]; then
+    echo "Asset path resolves outside repository root: ${rel}" >&2
+    return 1
+  fi
+
+  printf '%s' "$file_real"
+}
+
 validate_svg_file() {
   local svg_path="$1"
   if [[ ! -f "$svg_path" || ! -s "$svg_path" ]]; then
@@ -1386,6 +1469,8 @@ validate_svg_file() {
   fi
   if command -v python3 >/dev/null 2>&1; then
     python3 - "$svg_path" <<'PYEOF'
+import math
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -1397,9 +1482,11 @@ except Exception as exc:
     sys.exit(1)
 
 root = tree.getroot()
-local_name = root.tag.split("}", 1)[-1]
-if local_name != "svg":
-    print(f"Expected <svg> root element in {path}, got {root.tag}", file=sys.stderr)
+if root.tag != "{http://www.w3.org/2000/svg}svg":
+    print(
+        f"Expected <svg xmlns=\"http://www.w3.org/2000/svg\"> root element in {path}, got {root.tag!r}",
+        file=sys.stderr,
+    )
     sys.exit(1)
 
 view_box = (root.attrib.get("viewBox") or "").strip()
@@ -1412,29 +1499,445 @@ try:
 except ValueError:
     print(f"Non-numeric viewBox in {path}: {view_box!r}", file=sys.stderr)
     sys.exit(1)
-if nums[2] <= 0 or nums[3] <= 0:
-    print(f"Non-positive viewBox dimensions in {path}: {view_box!r}", file=sys.stderr)
+if not all(math.isfinite(n) for n in nums) or nums[2] <= 0 or nums[3] <= 0:
+    print(f"Invalid viewBox dimensions in {path}: {view_box!r}", file=sys.stderr)
     sys.exit(1)
 
+disallowed_tags = {"script", "foreignobject"}
+uri_attrs = {"href", "src", "action", "formaction"}
+ws_ctrl_re = re.compile(r"[\x00-\x20]+")
+
 for elem in root.iter():
-    if elem.tag.split("}", 1)[-1].lower() == "script":
-        print(f"Disallowed <script> element found in SVG {path}", file=sys.stderr)
+    local_tag = elem.tag.split("}", 1)[-1].lower()
+    if local_tag in disallowed_tags:
+        print(f"Disallowed <{local_tag}> element found in SVG {path}", file=sys.stderr)
         sys.exit(1)
+    for attr_name, attr_val in elem.attrib.items():
+        local_attr = attr_name.split("}", 1)[-1].lower()
+        if local_attr.startswith("on"):
+            print(f"Disallowed event handler attribute {attr_name!r} in SVG {path}", file=sys.stderr)
+            sys.exit(1)
+        if local_attr in uri_attrs:
+            cleaned = ws_ctrl_re.sub("", attr_val).lower()
+            if (
+                cleaned.startswith("javascript:")
+                or cleaned.startswith("vbscript:")
+                or cleaned.startswith("data:text/html")
+                or cleaned.startswith("data:application/xhtml")
+            ):
+                print(f"Disallowed URI scheme in {attr_name!r} of SVG {path}", file=sys.stderr)
+                sys.exit(1)
 PYEOF
   else
-    grep -q '<svg' "$svg_path" && grep -q '</svg>' "$svg_path" && ! grep -qi '<script' "$svg_path"
+    if command -v xmllint >/dev/null 2>&1; then
+      if ! xmllint --noout "$svg_path" >/dev/null 2>&1; then
+        echo "xmllint XML parse error in ${svg_path}" >&2
+        return 1
+      fi
+    fi
+
+    # Pure-awk structural XML, SVG namespace, finite positive viewBox, and active-content check
+    awk '
+      function is_finite_num(s) {
+        return (s ~ /^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/)
+      }
+      { doc = doc $0 "\n" }
+      END {
+        # Strip XML comments, processing instructions, and DOCTYPE declarations
+        while (match(doc, /<!--/)) {
+          pre = substr(doc, 1, RSTART - 1)
+          rest = substr(doc, RSTART + 4)
+          c_end = index(rest, "-->")
+          if (c_end == 0) { exit 1 }
+          doc = pre substr(rest, c_end + 3)
+        }
+        while (match(doc, /<\?/)) {
+          pre = substr(doc, 1, RSTART - 1)
+          rest = substr(doc, RSTART + 2)
+          p_end = index(rest, "?>")
+          if (p_end == 0) { exit 1 }
+          doc = pre substr(rest, p_end + 2)
+        }
+        while (match(doc, /<!DOCTYPE/)) {
+          pre = substr(doc, 1, RSTART - 1)
+          rest = substr(doc, RSTART + 9)
+          d_end = index(rest, ">")
+          if (d_end == 0) { exit 1 }
+          doc = pre substr(rest, d_end + 1)
+        }
+
+        depth = 0
+        root_seen = 0
+        root_closed = 0
+        pos = 1
+        len = length(doc)
+        while (pos <= len) {
+          lt = index(substr(doc, pos), "<")
+          if (lt == 0) { break }
+          start = pos + lt - 1
+          # Scan to matching ">" outside quotes
+          q = ""
+          gt = 0
+          for (k = start + 1; k <= len; k++) {
+            ch = substr(doc, k, 1)
+            if (q != "") {
+              if (ch == q) { q = "" }
+            } else {
+              if (ch == "\"" || ch == "\047") {
+                q = ch
+              } else if (ch == ">") {
+                gt = k
+                break
+              } else if (ch == "<") {
+                exit 1
+              }
+            }
+          }
+          if (gt == 0 || q != "") { exit 1 }
+
+          inner = substr(doc, start + 1, gt - start - 1)
+          pos = gt + 1
+
+          is_close = 0
+          is_self = 0
+          if (substr(inner, 1, 1) == "/") {
+            is_close = 1
+            inner = substr(inner, 2)
+          }
+          sub(/^[[:space:]]+/, "", inner)
+          sub(/[[:space:]]+$/, "", inner)
+          if (!is_close && length(inner) > 0 && substr(inner, length(inner), 1) == "/") {
+            is_self = 1
+            inner = substr(inner, 1, length(inner) - 1)
+            sub(/[[:space:]]+$/, "", inner)
+          }
+
+          if (!match(inner, /^[A-Za-z_][A-Za-z0-9_.:-]*/)) { exit 1 }
+          tag = substr(inner, RSTART, RLENGTH)
+          attrs = substr(inner, RSTART + RLENGTH)
+          ltag = tolower(tag)
+          sub(/^.*:/, "", ltag)
+
+          if (is_close) {
+            if (attrs != "" || depth == 0 || stack[depth] != tag) { exit 1 }
+            depth--
+            if (depth == 0) { root_closed = 1 }
+            continue
+          }
+
+          if (root_closed) { exit 1 }
+          if (ltag == "script" || ltag == "foreignobject") { exit 1 }
+
+          has_xmlns = 0
+          has_vb = 0
+          vb = ""
+          a_rest = attrs
+          while (1) {
+            sub(/^[[:space:]]+/, "", a_rest)
+            if (a_rest == "") { break }
+            if (!match(a_rest, /^[A-Za-z_][A-Za-z0-9_.:-]*/)) { exit 1 }
+            aname = substr(a_rest, RSTART, RLENGTH)
+            a_rest = substr(a_rest, RSTART + RLENGTH)
+            sub(/^[[:space:]]+/, "", a_rest)
+            if (substr(a_rest, 1, 1) != "=") { exit 1 }
+            a_rest = substr(a_rest, 2)
+            sub(/^[[:space:]]+/, "", a_rest)
+            aq = substr(a_rest, 1, 1)
+            if (aq != "\"" && aq != "\047") { exit 1 }
+            a_rest = substr(a_rest, 2)
+            aq_end = index(a_rest, aq)
+            if (aq_end == 0) { exit 1 }
+            aval = substr(a_rest, 1, aq_end - 1)
+            a_rest = substr(a_rest, aq_end + 1)
+
+            laname = tolower(aname)
+            sub(/^.*:/, "", laname)
+            if (substr(laname, 1, 2) == "on") { exit 1 }
+            if (laname == "href" || laname == "src" || laname == "action" || laname == "formaction") {
+              cval = tolower(aval)
+              gsub(/[[:space:]]+/, "", cval)
+              if (cval ~ /^(javascript:|vbscript:|data:text\/html|data:application\/xhtml)/) {
+                exit 1
+              }
+            }
+            if (!root_seen) {
+              if (aname == "xmlns" && aval == "http://www.w3.org/2000/svg") {
+                has_xmlns = 1
+              } else if (aname == "viewBox") {
+                has_vb = 1
+                vb = aval
+              }
+            }
+          }
+
+          if (!root_seen) {
+            root_seen = 1
+            if (tag != "svg" || !has_xmlns || !has_vb) { exit 1 }
+            gsub(/,/, " ", vb)
+            n = split(vb, parts, /[[:space:]]+/)
+            if (n != 4) { exit 1 }
+            for (i = 1; i <= 4; i++) {
+              if (!is_finite_num(parts[i])) { exit 1 }
+            }
+            if ((parts[3] + 0) <= 0 || (parts[4] + 0) <= 0) { exit 1 }
+          }
+
+          if (is_self) {
+            if (depth == 0) { root_closed = 1 }
+          } else {
+            depth++
+            stack[depth] = tag
+          }
+        }
+
+        if (!root_seen || depth != 0) { exit 1 }
+      }
+    ' "$svg_path"
   fi
 }
 
-is_safe_relative_asset_path() {
-  local rel="$1"
-  if [[ -z "$rel" || "$rel" == /* ]]; then
+extract_readme_local_images() {
+  local readme="$1"
+  if [[ ! -f "$readme" ]]; then
+    return 0
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$readme" <<'PYEOF'
+import re
+import sys
+
+readme_path = sys.argv[1]
+with open(readme_path, "r", encoding="utf-8") as fh:
+    lines = fh.read().splitlines()
+
+
+def strip_inline_code(text):
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "`":
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            run_len = j - i
+            k = j
+            found = -1
+            while k < n:
+                if text[k] == "`":
+                    m = k
+                    while m < n and text[m] == "`":
+                        m += 1
+                    if (m - k) == run_len:
+                        found = m
+                        break
+                    k = m
+                else:
+                    k += 1
+            if found != -1:
+                i = found
+                continue
+            out.append(text[i:j])
+            i = j
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+open_fence_re = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
+img_re = re.compile(r"!\[[^\]]*\]\(([^)]*)\)")
+scheme_re = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+in_fence = False
+fence_char = ""
+fence_len = 0
+
+for lineno, line in enumerate(lines, 1):
+    if not in_fence:
+        m = open_fence_re.match(line)
+        if m:
+            marker, info = m.group(1), m.group(2)
+            if not (marker[0] == "`" and "`" in info):
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+    else:
+        close_re = re.compile(
+            r"^[ ]{0,3}" + re.escape(fence_char) + r"{" + str(fence_len) + r",}[ \t]*$"
+        )
+        if close_re.match(line):
+            in_fence = False
+            fence_char = ""
+            fence_len = 0
+        continue
+
+    scrubbed = strip_inline_code(line)
+    for match in img_re.finditer(scrubbed):
+        raw = match.group(1).strip()
+        if not raw:
+            print(f"Empty Markdown image target in {readme_path}:{lineno}", file=sys.stderr)
+            sys.exit(1)
+        if raw.startswith("<"):
+            if ">" not in raw:
+                print(f"Unterminated angle-bracket Markdown image target in {readme_path}:{lineno}", file=sys.stderr)
+                sys.exit(1)
+            target = raw[1:raw.index(">")].strip()
+        else:
+            target = raw.split()[0]
+        target = target.split("#", 1)[0].split("?", 1)[0]
+        if not target:
+            print(f"Empty Markdown image target in {readme_path}:{lineno}", file=sys.stderr)
+            sys.exit(1)
+        if scheme_re.match(target):
+            continue
+        print(target)
+PYEOF
+  else
+    awk -v fname="$readme" '
+      function strip_inline_code(text,    out, i, n, j, run_len, k, m, found) {
+        out = ""
+        i = 1
+        n = length(text)
+        while (i <= n) {
+          if (substr(text, i, 1) == "`") {
+            j = i
+            while (j <= n && substr(text, j, 1) == "`") { j++ }
+            run_len = j - i
+            k = j
+            found = 0
+            while (k <= n) {
+              if (substr(text, k, 1) == "`") {
+                m = k
+                while (m <= n && substr(text, m, 1) == "`") { m++ }
+                if ((m - k) == run_len) {
+                  found = m
+                  break
+                }
+                k = m
+              } else {
+                k++
+              }
+            }
+            if (found > 0) {
+              i = found
+              continue
+            }
+            out = out substr(text, i, run_len)
+            i = j
+          } else {
+            out = out substr(text, i, 1)
+            i++
+          }
+        }
+        return out
+      }
+      BEGIN { in_fence = 0; fence_char = ""; fence_len = 0 }
+      {
+        line = $0
+        sub(/\r$/, "", line)
+        if (!in_fence) {
+          if (match(line, /^ ? ? ?(```+|~~~+)/)) {
+            prefix = substr(line, RSTART, RLENGTH)
+            sub(/^ */, "", prefix)
+            fc = substr(prefix, 1, 1)
+            fl = length(prefix)
+            info = substr(line, RSTART + RLENGTH)
+            if (!(fc == "`" && index(info, "`") > 0)) {
+              in_fence = 1
+              fence_char = fc
+              fence_len = fl
+              next
+            }
+          }
+        } else {
+          tmp = line
+          sub(/^ ? ? ?/, "", tmp)
+          sub(/[ \t]*$/, "", tmp)
+          if (length(tmp) >= fence_len) {
+            only_fc = 1
+            for (ci = 1; ci <= length(tmp); ci++) {
+              if (substr(tmp, ci, 1) != fence_char) {
+                only_fc = 0
+                break
+              }
+            }
+            if (only_fc) {
+              in_fence = 0
+              fence_char = ""
+              fence_len = 0
+            }
+          }
+          next
+        }
+
+        scrubbed = strip_inline_code(line)
+        rest = scrubbed
+        while (match(rest, /!\[[^]]*\]\([^)]*\)/)) {
+          token = substr(rest, RSTART, RLENGTH)
+          rest = substr(rest, RSTART + RLENGTH)
+          lp = index(token, "](")
+          raw = substr(token, lp + 2, length(token) - lp - 2)
+          sub(/^[[:space:]]+/, "", raw)
+          sub(/[[:space:]]+$/, "", raw)
+          if (raw == "") {
+            printf "Empty Markdown image target in %s:%d\n", fname, NR > "/dev/stderr"
+            exit 1
+          }
+          if (substr(raw, 1, 1) == "<") {
+            gt = index(raw, ">")
+            if (gt == 0) {
+              printf "Unterminated angle-bracket Markdown image target in %s:%d\n", fname, NR > "/dev/stderr"
+              exit 1
+            }
+            target = substr(raw, 2, gt - 2)
+            sub(/^[[:space:]]+/, "", target)
+            sub(/[[:space:]]+$/, "", target)
+          } else {
+            split(raw, parts, /[[:space:]]+/)
+            target = parts[1]
+          }
+          sub(/[#?].*$/, "", target)
+          if (target == "") {
+            printf "Empty Markdown image target in %s:%d\n", fname, NR > "/dev/stderr"
+            exit 1
+          }
+          if (target ~ /^[A-Za-z][A-Za-z0-9+.-]*:/) {
+            continue
+          }
+          print target
+        }
+      }
+    ' "$readme"
+  fi
+}
+
+readme_embeds_local_image() {
+  local readme="$1"
+  local declared="$2"
+  if [[ ! -f "$readme" || -z "$declared" ]]; then
     return 1
   fi
-  if [[ "$rel" == ".." || "$rel" == ../* || "$rel" == */.. || "$rel" == */../* ]]; then
+
+  local expected=""
+  expected="$(normalize_relative_asset_path "$declared")"
+
+  local extracted=""
+  if ! extracted="$(extract_readme_local_images "$readme")"; then
     return 1
   fi
-  return 0
+
+  local img="" norm=""
+  while IFS= read -r img; do
+    [[ -n "$img" ]] || continue
+    norm="$(normalize_relative_asset_path "$img")"
+    if [[ "$norm" == "$expected" ]]; then
+      return 0
+    fi
+  done <<< "$extracted"
+  return 1
 }
 
 validate_plugin_and_readme_assets() {
@@ -1456,16 +1959,11 @@ validate_plugin_and_readme_assets() {
     local logo_path=""
     if [[ "$logo_type" == "string" ]]; then
       logo_path="$(jq -r '.logo' "$manifest")"
-      if ! is_safe_relative_asset_path "$logo_path"; then
-        echo "Unsafe plugin logo path: ${logo_path}" >&2
+      local resolved_logo=""
+      if ! resolved_logo="$(resolve_contained_asset_path "$target_root" "$logo_path")"; then
         return 1
       fi
-      local resolved_logo="${target_root}/${logo_path}"
-      if [[ ! -f "$resolved_logo" || ! -s "$resolved_logo" ]]; then
-        echo "Missing or empty plugin logo asset: ${logo_path}" >&2
-        return 1
-      fi
-      if [[ "$logo_path" == *.svg ]]; then
+      if is_svg_asset_path "$logo_path"; then
         if ! validate_svg_file "$resolved_logo"; then
           return 1
         fi
@@ -1474,72 +1972,23 @@ validate_plugin_and_readme_assets() {
   fi
 
   if [[ -f "$readme" ]]; then
-    local -a img_paths=()
-    local img=""
-    if command -v python3 >/dev/null 2>&1; then
-      while IFS= read -r img; do
-        [[ -n "$img" ]] || continue
-        img_paths+=("$img")
-      done < <(python3 - "$readme" <<'PYEOF'
-import re, sys
-
-with open(sys.argv[1], "r", encoding="utf-8") as fh:
-    lines = fh.read().splitlines()
-
-in_fence = False
-fence_char = ""
-inline_code_re = re.compile(r"`[^`]*`")
-img_re = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
-
-for line in lines:
-    stripped = line.lstrip()
-    if not in_fence and (stripped.startswith("```") or stripped.startswith("~~~")):
-        in_fence = True
-        fence_char = stripped[:3]
-        continue
-    if in_fence:
-        if stripped.startswith(fence_char):
-            in_fence = False
-        continue
-    scrubbed = inline_code_re.sub("", line)
-    for match in img_re.finditer(scrubbed):
-        raw = match.group(1).strip()
-        if raw.startswith("<") and ">" in raw:
-            target = raw[1:raw.index(">")].strip()
-        else:
-            target = raw.split()[0]
-        target = target.split("#", 1)[0].split("?", 1)[0]
-        if not target or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
-            continue
-        print(target)
-PYEOF
-      )
-    else
-      while IFS= read -r img; do
-        [[ -n "$img" ]] || continue
-        case "$img" in
-          http://*|https://*|data:*) continue ;;
-        esac
-        img_paths+=("$img")
-      done < <(grep -oE '!\[[^]]*\]\([^)]+\)' "$readme" | sed -E 's/^!\[[^]]*\]\(([^) #?]+).*\)$/\1/' || true)
+    local extracted_imgs=""
+    if ! extracted_imgs="$(extract_readme_local_images "$readme")"; then
+      return 1
     fi
 
-    for img in "${img_paths[@]}"; do
-      if ! is_safe_relative_asset_path "$img"; then
-        echo "Unsafe README image path: ${img}" >&2
+    local img="" resolved_img=""
+    while IFS= read -r img; do
+      [[ -n "$img" ]] || continue
+      if ! resolved_img="$(resolve_contained_asset_path "$target_root" "$img")"; then
         return 1
       fi
-      local resolved_img="${target_root}/${img}"
-      if [[ ! -f "$resolved_img" || ! -s "$resolved_img" ]]; then
-        echo "Missing or empty README image asset: ${img}" >&2
-        return 1
-      fi
-      if [[ "$img" == *.svg ]]; then
+      if is_svg_asset_path "$img"; then
         if ! validate_svg_file "$resolved_img"; then
           return 1
         fi
       fi
-    done
+    done <<< "$extracted_imgs"
   fi
 
   return 0
@@ -1558,8 +2007,7 @@ test_suite_7_plugin_and_banner_assets() {
 
     local declared_logo=""
     declared_logo="$(jq -r '.logo // empty' "$manifest")"
-    if [[ -n "$declared_logo" && -f "${SKILL_ROOT}/README.md" ]] && \
-       grep -Fq "(${declared_logo})" "${SKILL_ROOT}/README.md"; then
+    if [[ -n "$declared_logo" ]] && readme_embeds_local_image "${SKILL_ROOT}/README.md" "$declared_logo"; then
       t_pass "7a. README.md embeds the plugin manifest logo asset (${declared_logo})"
     else
       t_fail "7a. README.md does not embed declared plugin logo asset '${declared_logo}'"
@@ -1570,7 +2018,7 @@ test_suite_7_plugin_and_banner_assets() {
 
   local valid_svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640"><rect width="1280" height="640" fill="#0d1117"/></svg>'
 
-  # 7b. Sandbox positive: valid plugin manifest logo + README banner + external URL + fenced code block
+  # 7b. Sandbox positive: valid plugin manifest logo + README banner (./ prefix, fragment, title) + external URL + multi-backtick inline code + nested fences
   local pos_dir="${SANDBOX_DIR}/asset-pos"
   mkdir -p "${pos_dir}/.antigravity-plugin" "${pos_dir}/.github"
   printf '%s\n' "$valid_svg" > "${pos_dir}/.github/banner.svg"
@@ -1580,15 +2028,23 @@ EOF
   cat > "${pos_dir}/README.md" <<'EOF'
 # Demo Skill
 
-![Demo Banner](.github/banner.svg)
+![Demo Banner](./.github/banner.svg#gh-dark-mode-only "Demo Title")
 ![Remote Badge](https://example.invalid/badge.svg)
+
+Inline code examples: `![Single Tick](.github/does-not-exist.svg)` and ``![Double Tick](.github/does-not-exist.svg)``.
 
 ```markdown
 ![Ignored Fenced Image](.github/does-not-exist.svg)
 ```
+
+````markdown
+```text
+![Ignored Nested 4-Tick Fence Image](.github/does-not-exist.svg)
+````
 EOF
-  if validate_plugin_and_readme_assets "$pos_dir" >/dev/null 2>&1; then
-    t_pass "7b. Valid plugin logo SVG, README image, external URL, and fenced code block passed"
+  if validate_plugin_and_readme_assets "$pos_dir" >/dev/null 2>&1 && \
+     readme_embeds_local_image "${pos_dir}/README.md" ".github/banner.svg"; then
+    t_pass "7b. Valid plugin logo SVG, normalized README image, external URL, inline code spans, and nested fences passed"
   else
     t_fail "7b. Valid sandbox plugin/README fixture should have PASSED"
   fi
@@ -1621,7 +2077,7 @@ EOF
   # 7e. Negative: malformed XML in SVG logo
   local neg_xml="${SANDBOX_DIR}/asset-neg-xml"
   mkdir -p "${neg_xml}/.antigravity-plugin" "${neg_xml}/.github"
-  printf '<svg viewBox="0 0 100 100"><g></svg>\n' > "${neg_xml}/.github/banner.svg"
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g></svg>\n' > "${neg_xml}/.github/banner.svg"
   cat > "${neg_xml}/.antigravity-plugin/plugin.json" <<'EOF'
 {"name":"demo-skill","logo":".github/banner.svg"}
 EOF
@@ -1669,6 +2125,114 @@ EOF
     t_fail "7h. Broken local README image reference should FAIL closed"
   else
     t_pass "7h. Broken local README image reference failed closed"
+  fi
+
+  # 7i. Negative: non-finite viewBox dimensions (NaN / inf)
+  local neg_vb="${SANDBOX_DIR}/asset-neg-viewbox"
+  mkdir -p "${neg_vb}/.antigravity-plugin" "${neg_vb}/.github"
+  cat > "${neg_vb}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 NaN NaN"></svg>\n' > "${neg_vb}/.github/banner.svg"
+  local vb_nan_fail=0 vb_inf_fail=0
+  validate_plugin_and_readme_assets "$neg_vb" >/dev/null 2>&1 || vb_nan_fail=1
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 inf inf"></svg>\n' > "${neg_vb}/.github/banner.svg"
+  validate_plugin_and_readme_assets "$neg_vb" >/dev/null 2>&1 || vb_inf_fail=1
+  if [[ "$vb_nan_fail" -eq 1 && "$vb_inf_fail" -eq 1 ]]; then
+    t_pass "7i. Non-finite viewBox dimensions (NaN and inf) failed closed"
+  else
+    t_fail "7i. Non-finite viewBox dimensions (NaN/inf) should FAIL closed"
+  fi
+
+  # 7j. Negative: SVG missing required xmlns="http://www.w3.org/2000/svg"
+  local neg_ns="${SANDBOX_DIR}/asset-neg-xmlns"
+  mkdir -p "${neg_ns}/.antigravity-plugin" "${neg_ns}/.github"
+  printf '<svg viewBox="0 0 100 100"><rect width="100" height="100"/></svg>\n' > "${neg_ns}/.github/banner.svg"
+  cat > "${neg_ns}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_ns" >/dev/null 2>&1; then
+    t_fail "7j. SVG missing xmlns=\"http://www.w3.org/2000/svg\" should FAIL closed"
+  else
+    t_pass "7j. SVG missing required SVG xmlns failed closed"
+  fi
+
+  # 7k. Negative: SVG active content (onload handler, javascript: href, foreignObject)
+  local neg_active="${SANDBOX_DIR}/asset-neg-active"
+  mkdir -p "${neg_active}/.antigravity-plugin" "${neg_active}/.github"
+  cat > "${neg_active}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  local act_on_fail=0 act_js_fail=0 act_fo_fail=0
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" onload="alert(1)"></svg>\n' > "${neg_active}/.github/banner.svg"
+  validate_plugin_and_readme_assets "$neg_active" >/dev/null 2>&1 || act_on_fail=1
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><a href="javascript:alert(1)"><rect width="10" height="10"/></a></svg>\n' > "${neg_active}/.github/banner.svg"
+  validate_plugin_and_readme_assets "$neg_active" >/dev/null 2>&1 || act_js_fail=1
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><foreignObject width="10" height="10"></foreignObject></svg>\n' > "${neg_active}/.github/banner.svg"
+  validate_plugin_and_readme_assets "$neg_active" >/dev/null 2>&1 || act_fo_fail=1
+  if [[ "$act_on_fail" -eq 1 && "$act_js_fail" -eq 1 && "$act_fo_fail" -eq 1 ]]; then
+    t_pass "7k. SVG active content (onload, javascript: href, foreignObject) failed closed"
+  else
+    t_fail "7k. SVG active content should FAIL closed (onload=${act_on_fail}, js=${act_js_fail}, foreignObject=${act_fo_fail})"
+  fi
+
+  # 7l. Negative: case-insensitive .SVG extension must still undergo SVG validation
+  local neg_upper="${SANDBOX_DIR}/asset-neg-upper-svg"
+  mkdir -p "${neg_upper}/.antigravity-plugin" "${neg_upper}/.github"
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><script>alert(1)</script></svg>\n' > "${neg_upper}/.github/banner.SVG"
+  cat > "${neg_upper}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.SVG"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_upper" >/dev/null 2>&1; then
+    t_fail "7l. Uppercase .SVG asset with <script> should FAIL closed"
+  else
+    t_pass "7l. Case-insensitive .SVG asset validation failed closed on unsafe content"
+  fi
+
+  # 7m. Negative: symlink pointing outside repository root must fail containment check
+  local neg_sym="${SANDBOX_DIR}/asset-neg-symlink"
+  mkdir -p "${neg_sym}/.antigravity-plugin" "${neg_sym}/.github"
+  ln -s "${SANDBOX_DIR}/outside.svg" "${neg_sym}/.github/banner.svg"
+  cat > "${neg_sym}/.antigravity-plugin/plugin.json" <<'EOF'
+{"name":"demo-skill","logo":".github/banner.svg"}
+EOF
+  if validate_plugin_and_readme_assets "$neg_sym" >/dev/null 2>&1; then
+    t_fail "7m. Symlink escaping repository root should FAIL closed"
+  else
+    t_pass "7m. Symlink escaping repository root failed closed"
+  fi
+
+  # 7n. Negative: empty/whitespace Markdown image target must fail closed (never swallow broken links)
+  local neg_empty_img="${SANDBOX_DIR}/asset-neg-empty-img"
+  mkdir -p "${neg_empty_img}"
+  cat > "${neg_empty_img}/README.md" <<'EOF'
+# Empty Image Target
+
+![](   )
+![Broken](.github/does-not-exist.svg)
+EOF
+  if validate_plugin_and_readme_assets "$neg_empty_img" >/dev/null 2>&1; then
+    t_fail "7n. Empty/whitespace Markdown image target should FAIL closed"
+  else
+    t_pass "7n. Empty/whitespace Markdown image target failed closed without swallowing errors"
+  fi
+
+  # 7o. Negative: link-only or fenced-only banner mention must not satisfy readme_embeds_local_image
+  local neg_embed="${SANDBOX_DIR}/asset-neg-embed"
+  mkdir -p "${neg_embed}"
+  cat > "${neg_embed}/README.md" <<'EOF'
+# Link Only
+
+[Banner Link](.github/banner.svg)
+
+```markdown
+![Fenced Banner](.github/banner.svg)
+```
+EOF
+  if readme_embeds_local_image "${neg_embed}/README.md" ".github/banner.svg" >/dev/null 2>&1; then
+    t_fail "7o. Non-image link or fenced mention should NOT satisfy readme_embeds_local_image"
+  else
+    t_pass "7o. Link-only and fenced-only banner references rejected by readme_embeds_local_image"
   fi
 }
 
