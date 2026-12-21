@@ -1,5 +1,7 @@
 # `/github-dot-github` Antigravity skill
 
+![/github-dot-github Antigravity skill](.github/banner.svg)
+
 `/github-dot-github` provisions, retrofits, and audits GitHub repository `.github/` directories, account-level `.github` and `.github-private` repositories, and dual-branch (`devel` -> `main`) `release-please` CI/CD pipelines hardened against all four GitHub Security Lab guides with 40-character commit SHA pinning (`sethvargo/ratchet`) and SLSA v1.2 Build and Source Track controls.
 
 All scripts and templates resolve GitHub account and organization identities at runtime via `gh`, `git`, `$GITHUB_DEFAULT_OWNER`, or interactive prompts without hardcoded usernames or organization names.
