@@ -1,0 +1,377 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="banner-title banner-desc">
+  <title id="banner-title">stormvault/github-dot-github — Antigravity Plugin</title>
+  <desc id="banner-desc">GitHub social preview banner (1280x640) for the stormvault/github-dot-github repository, an Antigravity plugin combining Stormvault, Google Antigravity, and GitHub design styles.</desc>
+
+  <defs>
+    <!-- Base Canvas: GitHub Primer Dark blended with Stormvault Midnight Slate -->
+    <linearGradient id="bg-canvas" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#080c14" />
+      <stop offset="48%" stop-color="#0d1117" />
+      <stop offset="100%" stop-color="#101622" />
+    </linearGradient>
+
+    <!-- Subtle Top Frame Spectrum: Antigravity Arch + Stormvault Steel Blue -->
+    <linearGradient id="top-spectrum" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#537fc4" />
+      <stop offset="28%" stop-color="#58a6ff" />
+      <stop offset="52%" stop-color="#34a853" />
+      <stop offset="74%" stop-color="#fbbc05" />
+      <stop offset="90%" stop-color="#ea4335" />
+      <stop offset="100%" stop-color="#537fc4" />
+    </linearGradient>
+
+    <!-- Google Antigravity Arch Signature Gradient -->
+    <linearGradient id="ag-arch-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4285f4" />
+      <stop offset="35%" stop-color="#34a853" />
+      <stop offset="68%" stop-color="#fbbc05" />
+      <stop offset="100%" stop-color="#ea4335" />
+    </linearGradient>
+
+    <!-- Stormvault Shield Border Gradient -->
+    <linearGradient id="vault-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#58a6ff" />
+      <stop offset="55%" stop-color="#537fc4" />
+      <stop offset="100%" stop-color="#1f6feb" stop-opacity="0.7" />
+    </linearGradient>
+
+    <!-- Floating Card Gradient Border -->
+    <linearGradient id="card-border-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#537fc4" stop-opacity="0.85" />
+      <stop offset="45%" stop-color="#30363d" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#34a853" stop-opacity="0.65" />
+    </linearGradient>
+
+    <!-- Stormvault Lightning Bolt Core Fill -->
+    <linearGradient id="bolt-core" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fdfdfe" />
+      <stop offset="100%" stop-color="#58a6ff" />
+    </linearGradient>
+
+    <!-- Subtle Title Divider Gradient -->
+    <linearGradient id="divider-fade" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#537fc4" stop-opacity="0.8" />
+      <stop offset="38%" stop-color="#30363d" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#30363d" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Orbital Ring Stroke -->
+    <linearGradient id="orbit-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34a853" stop-opacity="0.3" />
+      <stop offset="50%" stop-color="#58a6ff" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#fbbc05" stop-opacity="0.45" />
+    </linearGradient>
+
+    <!-- Ambient Radial Glows (Atmospheric Depth) -->
+    <radialGradient id="glow-storm" cx="14%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#537fc4" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="glow-orbit-right" cx="78%" cy="38%" r="36%">
+      <stop offset="0%" stop-color="#4285f4" stop-opacity="0.20" />
+      <stop offset="55%" stop-color="#34a853" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="glow-horizon" cx="56%" cy="94%" r="38%">
+      <stop offset="0%" stop-color="#ea4335" stop-opacity="0.07" />
+      <stop offset="60%" stop-color="#fbbc05" stop-opacity="0.03" />
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Card Floating Zero-G Shadow -->
+    <radialGradient id="float-shadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#537fc4" stop-opacity="0.26" />
+      <stop offset="65%" stop-color="#1f6feb" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Emblem Inner Aura -->
+    <radialGradient id="emblem-halo" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#4285f4" stop-opacity="0.25" />
+      <stop offset="55%" stop-color="#34a853" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle Dot Grid (Stormvault Infrastructure Precision) -->
+    <pattern id="dot-matrix" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#30363d" opacity="0.55" />
+    </pattern>
+
+    <!-- Soft Glow Filter for Hero Marks & Satellite Nodes -->
+    <filter id="node-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+
+    <filter id="emblem-glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="6" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+
+    <!-- Card Clip Path -->
+    <clipPath id="card-clip">
+      <rect x="0" y="0" width="412" height="472" rx="20" />
+    </clipPath>
+  </defs>
+
+  <!-- ========================================================= -->
+  <!-- 1. SOLID DARK BACKGROUND & ATMOSPHERE (GitHub Compliant)  -->
+  <!-- ========================================================= -->
+  <rect width="1280" height="640" fill="url(#bg-canvas)" />
+  <rect width="1280" height="640" fill="url(#dot-matrix)" />
+  <rect width="1280" height="640" fill="url(#glow-storm)" />
+  <rect width="1280" height="640" fill="url(#glow-orbit-right)" />
+  <rect width="1280" height="640" fill="url(#glow-horizon)" />
+
+  <!-- Subtle Background Orbital Arcs (Antigravity + Orbital Edge Motif) -->
+  <g fill="none" stroke="#30363d" stroke-width="1" opacity="0.55">
+    <circle cx="1002" cy="285" r="285" stroke-dasharray="4 10" />
+    <circle cx="1002" cy="285" r="360" opacity="0.5" />
+    <circle cx="1002" cy="285" r="450" stroke-dasharray="2 14" opacity="0.35" />
+  </g>
+
+  <!-- Outer Safe-Zone Frame (24px inset) -->
+  <rect x="24" y="24" width="1232" height="592" rx="18" fill="none" stroke="#30363d" stroke-width="1.5" opacity="0.78" />
+  <!-- Top Gradient Accent Stripe -->
+  <rect x="44" y="24" width="1192" height="3.5" rx="1.75" fill="url(#top-spectrum)" opacity="0.9" />
+
+  <!-- Corner Engineering Registration Crosshairs (Stormvault Style) -->
+  <g stroke="#484f58" stroke-width="1.2" opacity="0.75">
+    <!-- Top-Left -->
+    <line x1="42" y1="48" x2="54" y2="48" />
+    <line x1="48" y1="42" x2="48" y2="54" />
+    <!-- Top-Right -->
+    <line x1="1226" y1="48" x2="1238" y2="48" />
+    <line x1="1232" y1="42" x2="1232" y2="54" />
+    <!-- Bottom-Left -->
+    <line x1="42" y1="592" x2="54" y2="592" />
+    <line x1="48" y1="586" x2="48" y2="598" />
+    <!-- Bottom-Right -->
+    <line x1="1226" y1="592" x2="1238" y2="592" />
+    <line x1="1232" y1="586" x2="1232" y2="598" />
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- 2. LEFT CONTENT COLUMN (Safe Left Margin = 76px)          -->
+  <!-- ========================================================= -->
+  <g transform="translate(76, 94)">
+
+    <!-- Badge Row: GitHub Repo Pill + Antigravity Plugin Pill -->
+    <g transform="translate(0, 0)">
+      <!-- GitHub Repository Badge -->
+      <rect x="0" y="0" width="286" height="36" rx="18" fill="#161b22" stroke="#30363d" stroke-width="1.5" />
+      <!-- Official GitHub Octicon Silhouette -->
+      <g transform="translate(13, 10)" fill="#f0f6fc">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+      </g>
+      <text x="38" y="23" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" letter-spacing="-0.2">
+        <tspan fill="#8b949e">stormvault</tspan><tspan fill="#484f58"> / </tspan><tspan fill="#e6edf3">github-dot-github</tspan>
+      </text>
+
+      <!-- Antigravity Plugin Badge -->
+      <g transform="translate(300, 0)">
+        <rect x="0" y="0" width="212" height="36" rx="18" fill="#121a2a" stroke="#537fc4" stroke-width="1.5" stroke-opacity="0.75" />
+        <!-- Mini Antigravity Arch Mark -->
+        <g transform="translate(13, 6.5) scale(0.22)">
+          <path d="M 14 82 C 18 52, 30 14, 50 14 C 70 14, 82 52, 86 82 C 86.6 86, 81 88, 76 86 C 72 84, 68 78, 66 72 C 62 56, 57 38, 50 38 C 43 38, 38 56, 34 72 C 32 78, 28 84, 24 86 C 19 88, 13.4 86, 14 82 Z" fill="url(#ag-arch-grad)" />
+        </g>
+        <text x="41" y="23" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#e6edf3" letter-spacing="0.2">
+          Antigravity Plugin
+        </text>
+      </g>
+    </g>
+
+    <!-- Primary Hero Repository Title -->
+    <text x="0" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="68" font-weight="800" letter-spacing="-2.4">
+      <tspan fill="#f0f6fc">github</tspan><tspan fill="#58a6ff">-dot-</tspan><tspan fill="#f0f6fc">github</tspan>
+    </text>
+
+    <!-- Taglines Grounded in Antigravity Plugin + Stormvault Ethos -->
+    <text x="2" y="170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="500" fill="#c9d1d9" letter-spacing="-0.2">
+      An Antigravity plugin for .github conventions &amp; workflows.
+    </text>
+    <text x="2" y="201" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="400" fill="#8b949e">
+      Built by Stormvault Networks · Standardized SDLC, automation &amp; agents.
+    </text>
+
+    <!-- Gradient Section Divider -->
+    <line x1="0" y1="232" x2="650" y2="232" stroke="url(#divider-fade)" stroke-width="1.5" />
+
+    <!-- Feature & Taxonomy Chips (Antigravity Plugin Spec + .github Conventions) -->
+    <g transform="translate(0, 260)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600">
+      <!-- Row 1: Antigravity Plugin Primitives -->
+      <g transform="translate(0, 0)">
+        <rect x="0" y="0" width="174" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#4285f4" />
+        <text x="35" y="25" fill="#e6edf3">Plugin Manifest</text>
+      </g>
+
+      <g transform="translate(186, 0)">
+        <rect x="0" y="0" width="148" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#34a853" />
+        <text x="35" y="25" fill="#e6edf3">Agent Skills</text>
+      </g>
+
+      <g transform="translate(346, 0)">
+        <rect x="0" y="0" width="158" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#fbbc05" />
+        <text x="35" y="25" fill="#e6edf3">Rules &amp; Hooks</text>
+      </g>
+
+      <g transform="translate(516, 0)">
+        <rect x="0" y="0" width="136" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#ea4335" />
+        <text x="35" y="25" fill="#e6edf3">MCP Config</text>
+      </g>
+
+      <!-- Row 2: GitHub & Stormvault Infrastructure Pillars -->
+      <g transform="translate(0, 54)">
+        <rect x="0" y="0" width="192" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#58a6ff" />
+        <text x="35" y="25" fill="#e6edf3">.github Templates</text>
+      </g>
+
+      <g transform="translate(204, 54)">
+        <rect x="0" y="0" width="178" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#3fb950" />
+        <text x="35" y="25" fill="#e6edf3">CI/CD Workflows</text>
+      </g>
+
+      <g transform="translate(394, 54)">
+        <rect x="0" y="0" width="176" height="40" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.4" />
+        <circle cx="20" cy="20" r="4.5" fill="#a371f7" />
+        <text x="35" y="25" fill="#e6edf3">Security &amp; SDLC</text>
+      </g>
+    </g>
+
+    <!-- Bottom CLI Quick-Install Strip (Antigravity agy CLI Style) -->
+    <g transform="translate(0, 392)">
+      <rect x="0" y="0" width="652" height="52" rx="12" fill="#0b0f17" stroke="#30363d" stroke-width="1.5" />
+      <!-- Left Steel-Blue Accent Bar -->
+      <rect x="0" y="10" width="3.5" height="32" rx="1.75" fill="#537fc4" />
+      <text x="22" y="31" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14.5" letter-spacing="-0.1">
+        <tspan  fill="#34a853" font-weight="700">$</tspan>
+        <tspan xml:space="preserve" style="white-space" fill="#c9d1d9"> agy plugin install  </tspan>
+        <tspan xml:space="preserve" style="white-space" fill="#58a6ff"> stormvault/github-dot-github</tspan>
+      </text>
+      <rect x="546" y="13" width="90" height="26" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1" />
+      <text x="591" y="30" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" fill="#8b949e">
+        plugin.json
+      </text>
+    </g>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- 3. RIGHT FLOATING ANTIGRAVITY × STORMVAULT PLUGIN CARD    -->
+  <!-- ========================================================= -->
+  <!-- Hovering Zero-G Drop Shadow -->
+  <ellipse cx="1002" cy="572" rx="156" ry="13" fill="url(#float-shadow)" />
+
+  <g transform="translate(796, 80)">
+    <!-- Ambient Backdrop Halo Behind Card -->
+    <g clip-path="url(#card-clip)">
+      <rect x="0" y="0" width="412" height="472" rx="20" fill="#131923" fill-opacity="0.93" />
+      <circle cx="206" cy="148" r="145" fill="url(#emblem-halo)" />
+    </g>
+
+    <!-- Gradient Border Shell -->
+    <rect x="0" y="0" width="412" height="472" rx="20" fill="none" stroke="url(#card-border-grad)" stroke-width="1.6" />
+
+    <!-- Terminal / IDE Header Bar -->
+    <circle cx="26" cy="24" r="5" fill="#ff5f56" opacity="0.88" />
+    <circle cx="44" cy="24" r="5" fill="#ffbd2e" opacity="0.88" />
+    <circle cx="62" cy="24" r="5" fill="#27c93f" opacity="0.88" />
+    <text x="84" y="29" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" fill="#8b949e">
+      .antigravity-plugin/
+    </text>
+    <rect x="314" y="12" width="80" height="24" rx="6" fill="#121e33" stroke="#537fc4" stroke-width="1" stroke-opacity="0.7" />
+    <text x="354" y="28" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#58a6ff">
+      ENABLED
+    </text>
+    <line x1="0" y1="48" x2="412" y2="48" stroke="#30363d" stroke-width="1" />
+
+    <!-- Bespoke Fusion Emblem: Stormvault Shield × Antigravity Arch × Orbital Rings -->
+    <g transform="translate(106, 54)">
+      <!-- Back Half of Tilted Orbital Ring -->
+      <g transform="rotate(-14 100 96)">
+        <path d="M 12 96 A 88 26 0 0 1 188 96" fill="none" stroke="url(#orbit-grad)" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.65" />
+        <circle cx="32" cy="79" r="3.5" fill="#34a853" filter="url(#node-glow)" />
+      </g>
+
+      <!-- Stormvault Hex-Shield Chassis -->
+      <g filter="url(#emblem-glow)">
+        <path d="M 100 18 L 156 42 L 156 96 C 156 138 100 166 100 166 C 100 166 44 138 44 96 L 44 42 Z" fill="#0d1117" stroke="url(#vault-stroke)" stroke-width="3" />
+        <!-- Inner Precision Bevel -->
+        <path d="M 100 28 L 147 48 L 147 95 C 147 130 100 155 100 155 C 100 155 53 130 53 95 L 53 48 Z" fill="none" stroke="#30363d" stroke-width="1" opacity="0.85" />
+      </g>
+
+      <!-- Google Antigravity Smooth Gradient Arch -->
+      <g transform="translate(57, 45) scale(0.86)">
+        <path d="M 14 82 C 18 52, 30 14, 50 14 C 70 14, 82 52, 86 82 C 86.6 86, 81 88, 76 86 C 72 84, 68 78, 66 72 C 62 56, 57 38, 50 38 C 43 38, 38 56, 34 72 C 32 78, 28 84, 24 86 C 19 88, 13.4 86, 14 82 Z" fill="url(#ag-arch-grad)" />
+        <!-- Subtle Top Specular Edge -->
+        <path d="M 32 28 C 38 19, 44 17, 50 17 C 56 17, 62 19, 68 28" fill="none" stroke="#fdfdfe" stroke-width="1.8" stroke-linecap="round" opacity="0.45" />
+        <!-- Levitating Stormvault Electric Bolt Core Inside the Arch Cavity -->
+        <path d="M 52 49 L 42.5 66 L 49.5 66 L 47.5 83 L 57.5 63.5 L 50.5 63.5 Z" fill="url(#bolt-core)" filter="url(#node-glow)" />
+      </g>
+
+      <!-- Front Half of Tilted Orbital Ring (True 3D Zero-G Overlap) -->
+      <g transform="rotate(-14 100 96)">
+        <path d="M 188 96 A 88 26 0 0 1 12 96" fill="none" stroke="url(#orbit-grad)" stroke-width="1.8" opacity="0.9" />
+        <circle cx="176" cy="109" r="4.2" fill="#58a6ff" filter="url(#node-glow)" />
+        <circle cx="176" cy="109" r="1.8" fill="#fdfdfe" />
+      </g>
+    </g>
+
+    <!-- Card Section Divider -->
+    <line x1="24" y1="248" x2="388" y2="248" stroke="#30363d" stroke-width="1" />
+
+    <!-- Authentic Antigravity Plugin + .github File Tree -->
+    <g transform="translate(28, 280)" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5">
+      <!-- Row 1: Manifest -->
+      <text x="0" y="0" fill="#4285f4">├──</text>
+      <text x="34" y="0" fill="#f0f6fc">.antigravity-plugin/</text>
+      <text x="206" y="0" fill="#8b949e">plugin.json</text>
+
+      <!-- Row 2: Skills -->
+      <text x="0" y="27" fill="#34a853">├──</text>
+      <text x="34" y="27" fill="#f0f6fc">skills/</text>
+      <text x="108" y="27" fill="#8b949e">SKILL.md</text>
+
+      <!-- Row 3: Rules & Lifecycle Hooks -->
+      <text x="0" y="54" fill="#fbbc05">├──</text>
+      <text x="34" y="54" fill="#f0f6fc">rules/</text>
+      <text x="108" y="54" fill="#8b949e">· hooks.json</text>
+
+      <!-- Row 4: MCP Config -->
+      <text x="0" y="81" fill="#ea4335">├──</text>
+      <text x="34" y="81" fill="#f0f6fc">mcp_config.json</text>
+
+      <!-- Row 5: .github Workflows -->
+      <text x="0" y="108" fill="#58a6ff">├──</text>
+      <text x="34" y="108" fill="#f0f6fc">.github/</text>
+      <text x="112" y="108" fill="#8b949e">workflows/*.yml</text>
+
+      <!-- Row 6: Templates & Security -->
+      <text x="0" y="135" fill="#a371f7">├──</text>
+      <text x="34" y="135" fill="#f0f6fc">ISSUE_TEMPLATE/</text>
+      <text x="172" y="135" fill="#8b949e">SECURITY.md</text>
+
+      <!-- Row 7: README -->
+      <text x="0" y="162" fill="#8b949e">└──</text>
+      <text x="34" y="162" fill="#f0f6fc">README.md</text>
+      <text x="128" y="162" fill="#6e7681">← plugin docs</text>
+    </g>
+  </g>
+
+  <!-- ========================================================= -->
+  <!-- 4. BOTTOM MICRO-FOOTER (Safe Inside Outer Frame)          -->
+  <!-- ========================================================= -->
+  <text x="76" y="592" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="13" fill="#6e7681">
+    github.com/stormvault/github-dot-github
+  </text>
+  <text x="1204" y="592" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#6e7681" letter-spacing="1.6">
+    STORMVAULT  ·  ANTIGRAVITY  ·  GITHUB
+  </text>
+</svg>
