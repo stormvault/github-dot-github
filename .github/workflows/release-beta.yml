@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     env:
       # Evaluates server-side to literal 'true' or 'false'; secret value is never exposed to job env.
@@ -47,6 +48,13 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       sha: ${{ steps.release.outputs.sha }}
     steps:
+      # Recommended hardened default: configure a least-privilege GitHub App with
+      # repository permissions Contents, Issues, and Pull requests (Read and write)
+      # via RELEASE_PLEASE_APP_CLIENT_ID (or RELEASE_PLEASE_APP_ID) and
+      # RELEASE_PLEASE_APP_PRIVATE_KEY. Falling back to GITHUB_TOKEN requires
+      # "Allow GitHub Actions to create and approve pull requests"
+      # (can_approve_pull_request_reviews: true) in repo/org Actions settings and
+      # does not auto-trigger pull_request workflows (GitHub recursion guard).
       - name: Mint short-lived GitHub App token (optional)
         id: app-token
         if: >-
@@ -57,7 +65,14 @@ jobs:
           client-id: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID || vars.RELEASE_PLEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
           permission-contents: write
+          permission-issues: write
           permission-pull-requests: write
+
+      - name: Warn on GITHUB_TOKEN fallback when GitHub App token is unconfigured
+        if: steps.app-token.outputs.token == ''
+        run: |
+          set -euo pipefail
+          echo "::warning::No RELEASE_PLEASE_APP_* GitHub App token was minted; falling back to GITHUB_TOKEN. PR creation with GITHUB_TOKEN fails with HTTP 403 unless 'Allow GitHub Actions to create and approve pull requests' (can_approve_pull_request_reviews: true) is enabled in repo/org Actions settings (or provisioned with --allow-actions-pr-creation). Note that GITHUB_TOKEN PRs do not auto-trigger required pull_request checks; configure a scoped GitHub App (Contents, Issues, Pull requests: Read and write) for fully automated hardened releases."
 
       - name: Run release-please (beta track)
         id: release

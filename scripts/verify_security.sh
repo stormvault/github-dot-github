@@ -17,6 +17,7 @@ OWNER=""
 REPO=""
 CODEOWNER=""
 ALLOW_SOLO_BYPASS=0
+ALLOW_ACTIONS_PR_CREATION=0
 JSON_MODE=0
 
 PASS_COUNT=0
@@ -43,9 +44,10 @@ Options:
   --owner OWNER         GitHub repository owner/org (default: parsed from SSH origin)
   --repo REPO           GitHub repository name (default: parsed from SSH origin)
   --codeowner USER      Expected global CODEOWNER handle (without leading @)
-  --allow-solo-bypass   Treat admin-only (RepositoryRole=5) ruleset bypass as PASS
-  --json                Emit machine-readable JSON report to stdout
-  -h, --help            Show this help message
+  --allow-solo-bypass          Treat admin-only (RepositoryRole=5) ruleset bypass as PASS
+  --allow-actions-pr-creation  Accept can_approve_pull_request_reviews=true (with default_workflow_permissions=read) as PASS
+  --json                       Emit machine-readable JSON report to stdout
+  -h, --help                   Show this help message
 
 Exit codes:
   0  Zero FAIL findings (WARN advisories allowed)
@@ -82,6 +84,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --allow-solo-bypass)
       ALLOW_SOLO_BYPASS=1
+      shift
+      ;;
+    --allow-actions-pr-creation)
+      ALLOW_ACTIONS_PR_CREATION=1
       shift
       ;;
     --json)
@@ -364,8 +370,9 @@ audit_workflow_security_lab() {
   ' "$file"
 }
 
-# Inspect release-please-action step(s) in a workflow file.
-# Prints status lines: FOUND=0|1, HAS_RELEASE_TYPE=0|1, TARGET=..., CONFIG=..., MANIFEST=...
+# Inspect release-please job permissions, app-token step, and release-please-action step(s).
+# Prints status lines: FOUND=0|1, HAS_RELEASE_TYPE=0|1, TARGET=..., CONFIG=..., MANIFEST=...,
+# HAS_ISSUES_WRITE=0|1, HAS_APP_TOKEN=0|1, HAS_APP_TOKEN_ISSUES_WRITE=0|1
 inspect_release_please_step() {
   local file="$1"
   awk '
@@ -373,30 +380,56 @@ inspect_release_please_step() {
       match(s, /^[[:space:]]*/)
       return RLENGTH
     }
+    function trim(s) {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+      return s
+    }
     function strip_val(v) {
-      sub(/[[:space:]]+#.*$/, "", v)
+      sub(/(^|[[:space:]]+)#.*$/, "", v)
       gsub(/^[[:space:]]+|["'\'']|[[:space:]]+$/, "", v)
       return v
     }
-    function check_step(    i, ln, is_rp, in_with, with_ind, ind, val) {
+    function parse_inline_perms(job, rhs,    n, arr, i, kv, k, v) {
+      gsub(/^\{|\}$/, "", rhs)
+      n = split(rhs, arr, ",")
+      for (i = 1; i <= n; i++) {
+        if (split(arr[i], kv, ":") == 2) {
+          k = trim(kv[1]); v = trim(kv[2])
+          gsub(/^["'\'']|["'\'']$/, "", k)
+          gsub(/^["'\'']|["'\'']$/, "", v)
+          job_perm[job, k] = v
+        }
+      }
+    }
+    function check_step(    i, ln, is_rp, is_app_tok, in_with, with_ind, ind, val, step_perm_issues) {
       if (step_len == 0) return
       is_rp = 0
+      is_app_tok = 0
       for (i = 1; i <= step_len; i++) {
         if (step_lines[i] ~ /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*["'\'']?googleapis\/release-please-action@/) {
           is_rp = 1
-          break
+        } else if (step_lines[i] ~ /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*["'\'']?actions\/create-github-app-token@/) {
+          is_app_tok = 1
         }
       }
-      if (!is_rp) return
-      found = 1
+      if (!is_rp && !is_app_tok) return
+      if (is_rp) {
+        found = 1
+        rp_job = cur_job
+      }
+      if (is_app_tok) {
+        job_has_app_token[cur_job] = 1
+      }
       in_with = 0
       with_ind = -1
+      step_perm_issues = ""
       for (i = 1; i <= step_len; i++) {
         ln = step_lines[i]
         ind = ltrim_len(ln)
-        if (ln ~ /^[[:space:]]*with:[[:space:]]*(#.*)?$/) {
+        if (ln ~ /^[[:space:]]*(-[[:space:]]+)?with:[[:space:]]*(#.*)?$/) {
           in_with = 1
-          with_ind = ind
+          if (match(ln, /^[[:space:]]*-[[:space:]]+/)) with_ind = RLENGTH
+          else with_ind = ind
           continue
         }
         if (in_with) {
@@ -404,45 +437,133 @@ inspect_release_please_step() {
             in_with = 0
             continue
           }
-          if (ln ~ /^[[:space:]]*release-type:/) {
-            has_release_type = 1
-          } else if (ln ~ /^[[:space:]]*target-branch:/) {
-            val = ln; sub(/^[[:space:]]*target-branch:[[:space:]]*/, "", val)
-            target_branch = strip_val(val)
-          } else if (ln ~ /^[[:space:]]*config-file:/) {
-            val = ln; sub(/^[[:space:]]*config-file:[[:space:]]*/, "", val)
-            config_file = strip_val(val)
-          } else if (ln ~ /^[[:space:]]*manifest-file:/) {
-            val = ln; sub(/^[[:space:]]*manifest-file:[[:space:]]*/, "", val)
-            manifest_file = strip_val(val)
+          if (is_rp) {
+            if (ln ~ /^[[:space:]]*release-type:/) {
+              has_release_type = 1
+            } else if (ln ~ /^[[:space:]]*target-branch:/) {
+              val = ln; sub(/^[[:space:]]*target-branch:[[:space:]]*/, "", val)
+              target_branch = strip_val(val)
+            } else if (ln ~ /^[[:space:]]*config-file:/) {
+              val = ln; sub(/^[[:space:]]*config-file:[[:space:]]*/, "", val)
+              config_file = strip_val(val)
+            } else if (ln ~ /^[[:space:]]*manifest-file:/) {
+              val = ln; sub(/^[[:space:]]*manifest-file:[[:space:]]*/, "", val)
+              manifest_file = strip_val(val)
+            }
+          }
+          if (is_app_tok) {
+            if (ln ~ /^[[:space:]]*permission-issues:/) {
+              val = ln; sub(/^[[:space:]]*permission-issues:[[:space:]]*/, "", val)
+              step_perm_issues = strip_val(val)
+            }
           }
         }
       }
+      if (is_app_tok && step_perm_issues != "write") {
+        job_app_token_missing_issues[cur_job] = 1
+      }
     }
     BEGIN {
+      in_jobs = 0; job_indent = -1; cur_job = ""; cur_prop_indent = -1
+      in_perms = 0; perms_ind = -1
+      in_if = 0; if_ind = -1
       in_run = 0; run_ind = -1
       in_steps = 0; steps_ind = -1; item_ind = -1; step_len = 0
-      found = 0; has_release_type = 0
+      found = 0; has_release_type = 0; rp_job = ""
       target_branch = ""; config_file = ""; manifest_file = ""
     }
     {
       sub(/\r$/, "")
       line = $0
       ind = ltrim_len(line)
+
       if (in_run) {
         if (line !~ /^[[:space:]]*$/ && ind <= run_ind) { in_run = 0; run_ind = -1 }
         else next
       }
+
+      if (in_if) {
+        if (line !~ /^[[:space:]]*$/ && ind <= if_ind) { in_if = 0; if_ind = -1 }
+        else next
+      }
+
       if (line ~ /^[[:space:]]*$/ || line ~ /^[[:space:]]*#/) next
+
+      if (!in_jobs) {
+        if (line ~ /^jobs:[[:space:]]*(#.*)?$/) {
+          in_jobs = 1
+        }
+        next
+      }
+
+      if (ind == 0) {
+        check_step(); step_len = 0; delete step_lines
+        in_jobs = 0; in_steps = 0; in_perms = 0; cur_job = ""
+        next
+      }
+
+      if (job_indent == -1) {
+        job_indent = ind
+      }
+
+      if (ind == job_indent && line ~ /^[[:space:]]*[A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/) {
+        check_step(); step_len = 0; delete step_lines
+        cur_job = line
+        sub(/^[[:space:]]*/, "", cur_job)
+        sub(/:[[:space:]]*(#.*)?$/, "", cur_job)
+        cur_prop_indent = -1
+        in_perms = 0; perms_ind = -1
+        in_steps = 0; steps_ind = -1; item_ind = -1
+        next
+      }
+
+      if (cur_job == "") next
+
+      if (cur_prop_indent == -1 && ind > job_indent) {
+        cur_prop_indent = ind
+      }
+
+      if (in_perms && ind <= perms_ind) { in_perms = 0; perms_ind = -1 }
       if (in_steps && ind <= steps_ind && line !~ /^[[:space:]]*-([[:space:]]|$)/) {
         check_step(); step_len = 0; delete step_lines
         in_steps = 0; steps_ind = -1; item_ind = -1
       }
-      if (line ~ /^[[:space:]]*steps:[[:space:]]*(#.*)?$/) {
-        check_step(); step_len = 0; delete step_lines
-        in_steps = 1; steps_ind = ind; item_ind = -1
+
+      if (in_perms) {
+        s = line; sub(/(^|[[:space:]]+)#.*$/, "", s)
+        if (split(s, kv, ":") >= 2) {
+          k = trim(kv[1]); v = trim(kv[2])
+          gsub(/^["'\'']|["'\'']$/, "", k)
+          gsub(/^["'\'']|["'\'']$/, "", v)
+          job_perm[cur_job, k] = v
+        }
         next
       }
+
+      if (ind == cur_prop_indent) {
+        if (line ~ /^[[:space:]]*permissions:/) {
+          rhs = line; sub(/^[[:space:]]*permissions:[[:space:]]*/, "", rhs); sub(/(^|[[:space:]]+)#.*$/, "", rhs); rhs = trim(rhs)
+          if (rhs == "") {
+            in_perms = 1; perms_ind = ind
+          } else if (rhs ~ /^\{.*\}$/) {
+            parse_inline_perms(cur_job, rhs)
+          }
+          next
+        }
+        if (line ~ /^[[:space:]]*if:/) {
+          rhs = line; sub(/^[[:space:]]*if:[[:space:]]*/, "", rhs); rhs = trim(rhs)
+          if (rhs ~ /^[|>][+-]?[0-9]*[+-]?([[:space:]]*#.*)?$/) {
+            in_if = 1; if_ind = ind
+          }
+          next
+        }
+        if (line ~ /^[[:space:]]*steps:[[:space:]]*(#.*)?$/) {
+          check_step(); step_len = 0; delete step_lines
+          in_steps = 1; steps_ind = ind; item_ind = -1
+          next
+        }
+      }
+
       if (in_steps) {
         if (line ~ /^[[:space:]]*-[[:space:]]/ && (item_ind == -1 || ind == item_ind)) {
           check_step(); step_len = 0; delete step_lines
@@ -451,6 +572,7 @@ inspect_release_please_step() {
         step_len++
         step_lines[step_len] = line
       }
+
       if (line ~ /^[[:space:]]*(-[[:space:]]+)?(run|script):[[:space:]]*[|>][+-]?[0-9]*[+-]?([[:space:]]*#.*)?$/) {
         in_run = 1
         if (match(line, /^[[:space:]]*-[[:space:]]+/)) run_ind = RLENGTH
@@ -459,7 +581,11 @@ inspect_release_please_step() {
     }
     END {
       check_step()
-      printf "FOUND=%d\nHAS_RELEASE_TYPE=%d\nTARGET=%s\nCONFIG=%s\nMANIFEST=%s\n", found, has_release_type, target_branch, config_file, manifest_file
+      has_issues = (rp_job != "" && job_perm[rp_job, "issues"] == "write") ? 1 : 0
+      has_app = (rp_job != "" && job_has_app_token[rp_job] == 1) ? 1 : 0
+      has_app_issues = (has_app == 1 && job_app_token_missing_issues[rp_job] == 0) ? 1 : 0
+      printf "FOUND=%d\nHAS_RELEASE_TYPE=%d\nTARGET=%s\nCONFIG=%s\nMANIFEST=%s\nHAS_ISSUES_WRITE=%d\nHAS_APP_TOKEN=%d\nHAS_APP_TOKEN_ISSUES_WRITE=%d\n", \
+        found, has_release_type, target_branch, config_file, manifest_file, has_issues, has_app, has_app_issues
     }
   ' "$file"
 }
@@ -592,7 +718,7 @@ audit_slsa_provenance_wiring() {
       # Detect job-level permissions/needs/if at the job property indentation
       if (ind == cur_prop_indent) {
         if (line ~ /^[[:space:]]*permissions:/) {
-          rhs = line; sub(/^[[:space:]]*permissions:[[:space:]]*/, "", rhs); sub(/[[:space:]]+#.*$/, "", rhs); rhs = trim(rhs)
+          rhs = line; sub(/^[[:space:]]*permissions:[[:space:]]*/, "", rhs); sub(/(^|[[:space:]]+)#.*$/, "", rhs); rhs = trim(rhs)
           if (rhs == "") {
             in_perms = 1; perms_ind = ind
           } else if (rhs ~ /^\{.*\}$/) {
@@ -601,7 +727,7 @@ audit_slsa_provenance_wiring() {
           next
         }
         if (line ~ /^[[:space:]]*needs:/) {
-          rhs = line; sub(/^[[:space:]]*needs:[[:space:]]*/, "", rhs); sub(/[[:space:]]+#.*$/, "", rhs); rhs = trim(rhs)
+          rhs = line; sub(/^[[:space:]]*needs:[[:space:]]*/, "", rhs); sub(/(^|[[:space:]]+)#.*$/, "", rhs); rhs = trim(rhs)
           if (rhs == "") {
             in_needs = 1; needs_ind = ind
           } else {
@@ -616,7 +742,7 @@ audit_slsa_provenance_wiring() {
           if (rhs ~ /^[|>][+-]?[0-9]*[+-]?([[:space:]]*#.*)?$/) {
             in_if = 1; if_ind = ind
           } else {
-            sub(/[[:space:]]+#.*$/, "", rhs)
+            sub(/(^|[[:space:]]+)#.*$/, "", rhs)
             job_if[cur_job] = job_if[cur_job] " " rhs
           }
           next
@@ -1073,6 +1199,7 @@ check_release_workflow() {
   fi
 
   local rp_info found=0 has_rt=0 target="" cfg="" man=""
+  local has_issues_write=0 has_app_token=0 has_app_token_issues_write=0
   rp_info="$(inspect_release_please_step "$wf")"
   while IFS='=' read -r k v; do
     case "$k" in
@@ -1081,6 +1208,9 @@ check_release_workflow() {
       TARGET) target="$v" ;;
       CONFIG) cfg="$v" ;;
       MANIFEST) man="$v" ;;
+      HAS_ISSUES_WRITE) has_issues_write="$v" ;;
+      HAS_APP_TOKEN) has_app_token="$v" ;;
+      HAS_APP_TOKEN_ISSUES_WRITE) has_app_token_issues_write="$v" ;;
     esac
   done <<< "$rp_info"
 
@@ -1091,10 +1221,14 @@ check_release_workflow() {
     [[ "$target" == "$exp_branch" ]] || errs+=("target-branch is '${target:-<unset>}' (expected '${exp_branch}')")
     [[ "$cfg" == "$exp_config" ]] || errs+=("config-file is '${cfg:-<unset>}' (expected '${exp_config}')")
     [[ "$man" == "$exp_manifest" ]] || errs+=("manifest-file is '${man:-<unset>}' (expected '${exp_manifest}')")
+    [[ "$has_issues_write" -eq 1 ]] || errs+=("release-please job missing 'issues: write' under permissions: (required by release-please to create/manage autorelease labels)")
+    if [[ "$has_app_token" -eq 1 && "$has_app_token_issues_write" -ne 1 ]]; then
+      errs+=("actions/create-github-app-token step missing 'permission-issues: write' (add permission-issues: write and grant Issues: Read and write to the GitHub App)")
+    fi
   fi
 
   if [[ "${#errs[@]}" -eq 0 ]]; then
-    pass "$check_id" "$cat" "${wf_rel} verified (Manifest Mode, target=${exp_branch}, config=${exp_config}, manifest=${exp_manifest})"
+    pass "$check_id" "$cat" "${wf_rel} verified (Manifest Mode, target=${exp_branch}, config=${exp_config}, manifest=${exp_manifest}, issues: write)"
   else
     local joined
     joined="$(IFS='; '; printf '%s' "${errs[*]}")"
@@ -1378,10 +1512,25 @@ check_7_actions_and_environments() {
     local wf_perm can_approve
     wf_perm="$(printf '%s' "$GH_LAST_OUT" | jq -r '.default_workflow_permissions // empty')"
     can_approve="$(printf '%s' "$GH_LAST_OUT" | jq -r 'if .can_approve_pull_request_reviews == false then "false" else "true" end')"
-    if [[ "$wf_perm" == "read" && "$can_approve" == "false" ]]; then
+    if [[ "$wf_perm" != "read" ]]; then
+      fail "7.1" "$cat" "Actions workflow permissions insecure (default_workflow_permissions='${wf_perm}', expected 'read'; can_approve_pull_request_reviews='${can_approve}')"
+    elif [[ "$can_approve" == "false" ]]; then
       pass "7.1" "$cat" "Actions workflow permissions hardened (default=read, can_approve_pull_request_reviews=false)"
+      if [[ -f "${TARGET_DIR}/.github/workflows/release-beta.yml" || -f "${TARGET_DIR}/.github/workflows/release-production.yml" ]]; then
+        if gh_api_safe --paginate "repos/${OWNER}/${REPO}/actions/variables"; then
+          if ! printf '%s' "$GH_LAST_OUT" | jq -se 'map(.variables // []) | add // [] | any(.name == "RELEASE_PLEASE_APP_CLIENT_ID" or .name == "RELEASE_PLEASE_APP_ID")' >/dev/null 2>&1; then
+            warn "7.1a" "$cat" "can_approve_pull_request_reviews=false blocks GITHUB_TOKEN PR creation and neither RELEASE_PLEASE_APP_CLIENT_ID nor RELEASE_PLEASE_APP_ID is set in repo Actions variables (if not configured at org level, release-please PR creation will fail 403; configure a scoped GitHub App with Contents, Issues, and Pull requests: Read and write, or opt in with --allow-actions-pr-creation)"
+          fi
+        else
+          local vars_err
+          vars_err="$(printf '%s' "$GH_LAST_ERR" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+          warn "7.1a" "$cat" "Could not inspect repos/${OWNER}/${REPO}/actions/variables (${vars_err:-API error}); verify RELEASE_PLEASE_APP_CLIENT_ID/RELEASE_PLEASE_APP_ID + RELEASE_PLEASE_APP_PRIVATE_KEY are configured (repo or org level) because can_approve_pull_request_reviews=false blocks GITHUB_TOKEN PR creation"
+        fi
+      fi
+    elif [[ "$ALLOW_ACTIONS_PR_CREATION" -eq 1 ]]; then
+      pass "7.1" "$cat" "Actions workflow permissions accepted via --allow-actions-pr-creation (default=read, can_approve_pull_request_reviews=true; CODEOWNERS still guards approvals; note GITHUB_TOKEN PRs do not auto-trigger required pull_request checks)"
     else
-      fail "7.1" "$cat" "Actions workflow permissions insecure (default_workflow_permissions='${wf_perm}', can_approve_pull_request_reviews='${can_approve}')"
+      fail "7.1" "$cat" "Actions workflow permissions allow GITHUB_TOKEN PR creation/approval (default_workflow_permissions='${wf_perm}', can_approve_pull_request_reviews='true'; set can_approve_pull_request_reviews=false and configure a scoped release-please GitHub App, or pass --allow-actions-pr-creation if intentionally opting in)"
     fi
   else
     fail "7.1" "$cat" "Failed to query GET /repos/${OWNER}/${REPO}/actions/permissions/workflow: ${GH_LAST_ERR}"
