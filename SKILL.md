@@ -54,7 +54,10 @@ Confirm which `.github/` templates to include (details in [`./references/dot-git
 
 Confirm three operational choices before calling GitHub APIs:
 
-1. Release authentication: recommend configuring a least-privilege GitHub App (`Contents: Read and write`, `Pull requests: Read and write`; `RELEASE_PLEASE_APP_CLIENT_ID` variable plus `RELEASE_PLEASE_APP_PRIVATE_KEY` secret) so `release-please` PRs trigger required CI checks automatically. If unconfigured, workflows fall back cleanly to `github.token` (requiring manual "Approve workflows to run" clicks on release PRs).
+1. Release authentication: choose between the hardened GitHub App default and the opt-in `GITHUB_TOKEN` PR-creation mode:
+   * Hardened default (`can_approve_pull_request_reviews: false`): blocks `GITHUB_TOKEN` from both creating and approving pull requests, even when a workflow declares `pull-requests: write`, so `release-please` fails with HTTP 403 unless a GitHub App is configured. Recommend creating a least-privilege GitHub App with `Contents: Read and write`, `Issues: Read and write` (for `autorelease: pending` and `autorelease: tagged` labels), and `Pull requests: Read and write`, then storing `RELEASE_PLEASE_APP_CLIENT_ID` (variable) and `RELEASE_PLEASE_APP_PRIVATE_KEY` (secret). The App opens release PRs as a `Bot` account and triggers required CI checks automatically.
+   * Opt-in `GITHUB_TOKEN` mode (`--allow-actions-pr-creation`): pass `--allow-actions-pr-creation` to `init_repo.sh`, `retrofit_repo.sh`, `configure_github_security.sh`, and `verify_security.sh` to set `can_approve_pull_request_reviews: true` while keeping `default_workflow_permissions: "read"` and `require_code_owner_review: true` as the approval guard. If an organization policy locks `can_approve_pull_request_reviews: false`, repo-level API updates return HTTP 409 and an organization admin must enable it in org Actions settings or use a GitHub App. Because of GitHub's recursion guard, `GITHUB_TOKEN`-created PRs do not auto-trigger `pull_request` workflows and require a manual close/reopen or commit push for required checks to run.
+   * Personal access tokens: avoid user PATs; they open PRs as `User` instead of `Bot` and are rejected on `main` by `enforce-main-source-branch.yml`.
 2. Commit signature preflight: check `git config --get commit.gpgsign` before enabling `required_signatures` in Rulesets. Because GitHub evaluates every head-branch commit on PR mergeability, unsigned head commits block even squash merges. Pass `--require-signatures` only when GPG or SSH signing is active locally; otherwise pass `--no-require-signatures`.
 3. Visibility and plan gate: warn the user if targeting a `private` repository on GitHub Free, where repository Rulesets return `403 Forbidden` and private-repo Environment required reviewers require GitHub Enterprise (see [`./references/api-schemas-and-walkthrough.md`](./references/api-schemas-and-walkthrough.md)).
 
@@ -73,11 +76,11 @@ All scripts use pure Bash (`set -euo pipefail`) with only `bash`, `git`, `gh`, `
 
 * [`./scripts/init_repo.sh`](./scripts/init_repo.sh): Mode 1 greenfield dual-branch repository setup.
   ```bash
-  ./scripts/init_repo.sh [--dir PATH] [--owner OWNER] [--repo REPO] [--visibility public|private] [--codeowner USER] [--release-type TYPE] [--initial-version VER] [--require-signatures|--no-require-signatures] [--include-optional-templates] [--skip-remote] [--non-interactive]
+  ./scripts/init_repo.sh [--dir PATH] [--owner OWNER] [--repo REPO] [--visibility public|private] [--codeowner USER] [--release-type TYPE] [--initial-version VER] [--require-signatures|--no-require-signatures] [--allow-actions-pr-creation] [--include-optional-templates] [--skip-remote] [--non-interactive]
   ```
 * [`./scripts/retrofit_repo.sh`](./scripts/retrofit_repo.sh): Mode 2 existing repository retrofit and audit.
   ```bash
-  ./scripts/retrofit_repo.sh [--dir PATH] [--codeowner USER] [--apply-github-settings] [--require-signatures|--no-require-signatures] [--force] [--non-interactive]
+  ./scripts/retrofit_repo.sh [--dir PATH] [--codeowner USER] [--apply-github-settings] [--require-signatures|--no-require-signatures] [--allow-actions-pr-creation] [--force] [--non-interactive]
   ```
 * [`./scripts/init_org_dot_github.sh`](./scripts/init_org_dot_github.sh): Mode 3 organization or personal `.github` / `.github-private` setup.
   ```bash
@@ -97,11 +100,11 @@ All scripts use pure Bash (`set -euo pipefail`) with only `bash`, `git`, `gh`, `
   ```
 * [`./scripts/configure_github_security.sh`](./scripts/configure_github_security.sh): idempotently apply Actions permissions, visibility-aware Fork PR policies, `protect-main` / `protect-devel` / `protect-release-tags` Rulesets, and `beta-release` / `production-release` Environments.
   ```bash
-  ./scripts/configure_github_security.sh [--dir PATH] [--owner OWNER] [--repo REPO] [--codeowner USER] [--require-signatures|--no-require-signatures] [--strict-no-bypass]
+  ./scripts/configure_github_security.sh [--dir PATH] [--owner OWNER] [--repo REPO] [--codeowner USER] [--require-signatures|--no-require-signatures] [--strict-no-bypass] [--allow-actions-pr-creation]
   ```
 * [`./scripts/verify_security.sh`](./scripts/verify_security.sh): fail-closed 8-point offline and online security auditor.
   ```bash
-  ./scripts/verify_security.sh [--dir PATH] [--offline] [--owner OWNER] [--repo REPO] [--codeowner USER] [--allow-solo-bypass] [--json]
+  ./scripts/verify_security.sh [--dir PATH] [--offline] [--owner OWNER] [--repo REPO] [--codeowner USER] [--allow-solo-bypass] [--allow-actions-pr-creation] [--json]
   ```
 
 ## Detailed references
