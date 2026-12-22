@@ -414,21 +414,36 @@ apply_repo_actions_permissions() {
   local owner="$1"
   local repo="$2"
   local is_private="$3"
+  local allow_actions_pr_creation="${4:-false}"
 
   require_cmd gh
   require_cmd jq
+
+  if [[ "$allow_actions_pr_creation" != "true" && "$allow_actions_pr_creation" != "false" ]]; then
+    die "Invalid allow_actions_pr_creation value '${allow_actions_pr_creation}': expected 'true' or 'false'."
+  fi
 
   log_info "Configuring Actions general permissions (sha_pinning_required=true) on ${owner}/${repo}..."
   jq -n '{enabled: true, allowed_actions: "all", sha_pinning_required: true}' \
     | gh api -X PUT "repos/${owner}/${repo}/actions/permissions" --input - >/dev/null
 
-  log_info "Configuring Actions workflow default permissions (read-only, no PR approval) on ${owner}/${repo}..."
+  if [[ "$allow_actions_pr_creation" == "true" ]]; then
+    log_info "Configuring Actions workflow default permissions (read-only, can_approve_pull_request_reviews=true via --allow-actions-pr-creation) on ${owner}/${repo}..."
+    log_warn "Opt-in --allow-actions-pr-creation enabled: GITHUB_TOKEN may create PRs while CODEOWNERS (require_code_owner_review=true) still guards PR approvals. Note that GITHUB_TOKEN-created PRs do not auto-trigger pull_request workflows (recursion guard)."
+  else
+    log_info "Configuring Actions workflow default permissions (read-only, can_approve_pull_request_reviews=false; blocks GITHUB_TOKEN PR creation and approval) on ${owner}/${repo}..."
+  fi
   local wf_err
   wf_err="$(mktemp)"
-  if ! jq -n '{default_workflow_permissions: "read", can_approve_pull_request_reviews: false}' \
+  if ! jq -n --argjson can_approve "$allow_actions_pr_creation" \
+        '{default_workflow_permissions: "read", can_approve_pull_request_reviews: $can_approve}' \
       | gh api -X PUT "repos/${owner}/${repo}/actions/permissions/workflow" --input - >/dev/null 2>"$wf_err"; then
     if grep -qiE '409|organization|locked|disabled' "$wf_err"; then
-      log_warn "Could not update workflow permissions on ${owner}/${repo} (likely locked by organization policy): $(tr '\n' ' ' <"$wf_err")"
+      if [[ "$allow_actions_pr_creation" == "true" ]]; then
+        log_warn "Could not enable can_approve_pull_request_reviews=true on ${owner}/${repo} (likely locked by organization policy): $(tr '\n' ' ' <"$wf_err"). Enable 'Allow GitHub Actions to create and approve pull requests' in organization Actions settings, or configure a scoped release-please GitHub App (Contents, Issues, Pull requests: Read and write)."
+      else
+        log_warn "Could not update workflow permissions on ${owner}/${repo} (likely locked by organization policy): $(tr '\n' ' ' <"$wf_err")"
+      fi
     else
       local msg
       msg="$(cat "$wf_err")"

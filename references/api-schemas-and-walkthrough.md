@@ -188,12 +188,21 @@ Schema constraints verified against GitHub docs and live `gh api`:
 * `GET /repos/{owner}/{repo}/actions/permissions/workflow` -> `200 OK`
 * `PUT /repos/{owner}/{repo}/actions/permissions/workflow` -> `204 No Content` (`409 Conflict` if locked at the organization level)
 
+Hardened default payload:
+
 ```json
 {
   "default_workflow_permissions": "read",
   "can_approve_pull_request_reviews": false
 }
 ```
+
+Dual-effect and opt-in notes:
+
+* GitHub's single `can_approve_pull_request_reviews` boolean ("Allow GitHub Actions to create and approve pull requests") controls both PR creation and PR review approval for `GITHUB_TOKEN`. Under the hardened default (`false`), `release-please` fails with HTTP 403 when creating PRs via `GITHUB_TOKEN` even when the workflow grants `pull-requests: write`. Configure a scoped GitHub App (`Contents`, `Issues`, and `Pull requests: Read and write`) so `release-please` opens PRs as a `Bot` and triggers required checks automatically.
+* Opt-in `GITHUB_TOKEN` PR creation (`--allow-actions-pr-creation`): pass `--allow-actions-pr-creation` to `./scripts/init_repo.sh`, `./scripts/retrofit_repo.sh`, or `./scripts/configure_github_security.sh` to keep `"default_workflow_permissions": "read"` while sending `"can_approve_pull_request_reviews": true`. Pass the matching `--allow-actions-pr-creation` flag to `./scripts/verify_security.sh` (analogous to `--allow-solo-bypass`) so Check `7.1` accepts `can_approve_pull_request_reviews: true` while still rejecting `"default_workflow_permissions": "write"`.
+* Organization-level lock: if an organization locks `can_approve_pull_request_reviews: false`, repo-level `PUT /repos/{owner}/{repo}/actions/permissions/workflow` returns `409 Conflict`. An organization administrator must either enable it in organization Actions settings (`PUT /orgs/{org}/actions/permissions/workflow`) or install a scoped GitHub App.
+* Compensating guard and recursion caveat: when `can_approve_pull_request_reviews: true` is opted into, `protect-main` and `protect-devel` keep `require_code_owner_review: true` (`* @<CODEOWNER>`), so `github-actions[bot]` cannot satisfy required CODEOWNER approval. However, due to GitHub's `GITHUB_TOKEN` recursion guard, `GITHUB_TOKEN`-created PRs do not auto-trigger `pull_request` workflows (`workflow-security-audit`, `enforce-main-source-branch`), requiring a maintainer to close and reopen the PR or push a commit for required checks to run.
 
 ### Fork PR workflow approval (strict public versus private split)
 
@@ -300,12 +309,14 @@ Install `ratchet` `v0.12.0` if not already on `PATH`, then initialize a new dual
 
 (Pass `--no-require-signatures` if local GPG or SSH commit signing is not yet configured.)
 
-Optional: to avoid the `GITHUB_TOKEN` PR-check approval pause on automated `release-please` PRs, create a GitHub App with repository `Contents: Read and write` and `Pull requests: Read and write` permissions, install it on `<OWNER>/<REPO>`, and store its Client ID and private key:
+Required under the hardened default (`can_approve_pull_request_reviews: false`): create a least-privilege GitHub App with repository permissions `Contents: Read and write`, `Issues: Read and write` (for `autorelease: pending` and `autorelease: tagged` labels), and `Pull requests: Read and write` (never `Workflows: write`), install it on `<OWNER>/<REPO>`, and store its Client ID and private key:
 
 ```bash
 gh variable set RELEASE_PLEASE_APP_CLIENT_ID --repo <OWNER>/<REPO> --body "<APP_CLIENT_ID>"
 gh secret set RELEASE_PLEASE_APP_PRIVATE_KEY --repo <OWNER>/<REPO> < /path/to/app-private-key.pem
 ```
+
+Without a GitHub App, `release-please` fails with HTTP 403 on PR creation under `can_approve_pull_request_reviews: false`. If you intentionally run without a GitHub App, pass `--allow-actions-pr-creation` to `init_repo.sh` (or `configure_github_security.sh`) and `verify_security.sh` to enable `can_approve_pull_request_reviews: true` (subject to organization Actions policy, where an org lock returns HTTP 409, and noting that `GITHUB_TOKEN`-created PRs do not auto-trigger `pull_request` checks due to GitHub's recursion guard). Do not substitute a user PAT: `enforce-main-source-branch.yml` rejects non-`Bot` PRs (`PR_USER_TYPE == "User"`) on `main`.
 
 ### Part (b): Mandatory upstream sync and cutting an epic branch off `devel`
 
@@ -332,7 +343,7 @@ gh pr create --base devel --fill
 
 1. `workflow-security-audit` runs `ratchet lint` and static Security Lab checks on the PR.
 2. Once approved by `@<CODEOWNER>`, merge the PR into `devel` (squash or rebase-merge).
-3. Pushing to `devel` triggers `.github/workflows/release-beta.yml` (Track 1), which opens `release-please--branches--devel` (`chore(devel): release 0.1.0-beta.1`, updating `CHANGELOG-BETA.md` and `.release-please-manifest-beta.json`).
+3. Pushing to `devel` triggers `.github/workflows/release-beta.yml` (Track 1), which opens `release-please--branches--devel` (`chore(devel): release 0.1.0-beta.1`, updating `CHANGELOG-BETA.md` and `.release-please-manifest-beta.json`). If running via `--allow-actions-pr-creation` (`GITHUB_TOKEN`) instead of a GitHub App, close and reopen the release PR (or push a commit) so `workflow-security-audit` triggers past GitHub's recursion guard.
 4. Approve and merge the beta release PR. Track 1 creates tag `v0.1.0-beta.1` and GitHub Prerelease `v0.1.0-beta.1`, then executes isolated `build-artifact` and `attest-provenance` (bound to the `beta-release` Environment).
 
 ### Part (d): Promoting `devel` to `main`, production release, SLSA attestation, and post-release sync
@@ -347,7 +358,7 @@ gh pr create --base main --head devel \
 
 1. Both `enforce-main-source-branch` (confirming `HEAD_REF == "devel"` in the same repository) and `workflow-security-audit` pass with `integration_id: 15368`.
 2. `@<CODEOWNER>` approves and merges via **Merge Commit** (`gh pr merge --merge`).
-3. Pushing to `main` triggers `.github/workflows/release-production.yml` (Track 2), which opens bot-authored `release-please--branches--main` (`chore(main): release 0.1.0`, updating `CHANGELOG.md` and `.release-please-manifest.json`). `enforce-main-source-branch` allows this PR because `HEAD_REF == "release-please--branches--main"` and `PR_USER_TYPE == "Bot"`.
+3. Pushing to `main` triggers `.github/workflows/release-production.yml` (Track 2), which opens bot-authored `release-please--branches--main` (`chore(main): release 0.1.0`, updating `CHANGELOG.md` and `.release-please-manifest.json`). `enforce-main-source-branch` allows this PR because `HEAD_REF == "release-please--branches--main"` and `PR_USER_TYPE == "Bot"` (GitHub App bot or `github-actions[bot]`, never a user PAT). If running via `--allow-actions-pr-creation` (`GITHUB_TOKEN`), close and reopen the release PR or push a commit so required checks run.
 4. Approve and merge the production release PR. Track 2 creates stable tag `v0.1.0` and GitHub Release `v0.1.0` (`make_latest: true`, `prerelease: false`), builds the deterministic archive and `SHA256SUMS` in `build-artifact`, signs provenance in `attest-provenance` (bound to `production-release`), and uploads the assets to the GitHub Release in `attach-release-assets`.
 5. Run the mandatory force-push-free post-release sync back into `devel` so `.release-please-manifest-beta.json` advances to `"0.1.0"`:
 
@@ -366,8 +377,11 @@ Run the fail-closed repository audit locally (both offline static checks and liv
 <SKILL_DIR>/scripts/verify_security.sh --dir . --offline
 
 # Full online audit (static checks + live Rulesets, Actions perms, Fork PR policy, Environments)
+# Pass --allow-actions-pr-creation if intentionally opted into GITHUB_TOKEN PR creation
 <SKILL_DIR>/scripts/verify_security.sh --dir . --owner <OWNER> --repo <REPO> --codeowner <CODEOWNER>
 ```
+
+Under the hardened default (`can_approve_pull_request_reviews: false`), online Check `7.1` passes while sub-check `7.1a` emits an advisory `WARN` if `release-please` workflows exist and neither `RELEASE_PLEASE_APP_CLIENT_ID` nor `RELEASE_PLEASE_APP_ID` is defined as a repository Actions variable (org-level variables may still satisfy it).
 
 Download the published release archive and verify its signed SLSA provenance. Because `release-production.yml` runs on `push` to `main`, its OIDC `SourceRepositoryRef` is `refs/heads/main` (use `refs/heads/devel` when verifying `release-beta.yml`, and reserve `refs/tags/<TAG>` for tag-triggered workflows such as `slsa-l3-watcher.yml`):
 

@@ -156,13 +156,19 @@ case "\$subcmd" in
     method="GET"
     jq_expr=""
     endpoint=""
+    has_stdin_input=0
     while [[ \$# -gt 0 ]]; do
       case "\$1" in
         -X|--method)
           method="\$2"; shift 2 ;;
         --jq|-q)
           jq_expr="\$2"; shift 2 ;;
-        -H|--header|-f|--raw-field|-F|--field|--input)
+        --input)
+          if [[ "\${2:-}" == "-" ]]; then
+            has_stdin_input=1
+          fi
+          shift 2 ;;
+        -H|--header|-f|--raw-field|-F|--field)
           shift 2 ;;
         --silent|--paginate|-i|--include)
           shift ;;
@@ -187,7 +193,11 @@ case "\$subcmd" in
     }
 
     if [[ "\$method" != "GET" ]]; then
-      cat >/dev/null || true
+      req_body=""
+      if [[ "\$has_stdin_input" -eq 1 ]]; then
+        req_body="\$(cat | tr '\n' ' ' || true)"
+      fi
+      printf '%s %s %s\n' "\$method" "\$endpoint" "\$req_body" >> "\${STATE_DIR}/api_writes.log"
       emit_json '{"id":1}'
       exit 0
     fi
@@ -226,6 +236,14 @@ case "\$subcmd" in
         ;;
       repos/example-org/demo-app/actions/permissions/workflow)
         emit_json "\$(cat "\${STATE_DIR}/api/actions_workflow_permissions.json")"
+        ;;
+      repos/example-org/demo-app/actions/variables)
+        if [[ -f "\${STATE_DIR}/api/actions_variables.json" ]]; then
+          emit_json "\$(cat "\${STATE_DIR}/api/actions_variables.json")"
+        else
+          echo "Not Found" >&2
+          exit 1
+        fi
         ;;
       repos/example-org/demo-app/actions/permissions/fork-pr-contributor-approval)
         emit_json "\$(cat "\${STATE_DIR}/api/fork_pr_public.json")"
@@ -368,6 +386,10 @@ EOF
 
   cat > "${api_dir}/actions_workflow_permissions.json" <<'EOF'
 {"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}
+EOF
+
+  cat > "${api_dir}/actions_variables.json" <<'EOF'
+{"total_count":1,"variables":[{"name":"RELEASE_PLEASE_APP_CLIENT_ID","value":"Iv23liExampleClientId"}]}
 EOF
 
   cat > "${api_dir}/fork_pr_public.json" <<'EOF'
@@ -1123,6 +1145,84 @@ EOF
   sed -i 's|target-branch: devel|target-branch: devel\n          release-type: simple|' "${neg_i}/.github/workflows/release-beta.yml"
   run_neg_case "i-release-please-manifest-trap" "$neg_i"
 
+  # (i2) release-beta.yml missing issues: write under jobs.release-please.permissions -> MUST FAIL
+  local neg_i2="${SANDBOX_DIR}/neg-i2"
+  cp -a "$repo_init" "$neg_i2"
+  sed -i '/^[[:space:]]*issues:[[:space:]]*write/d' "${neg_i2}/.github/workflows/release-beta.yml"
+  run_neg_case "i2-beta-missing-issues-write" "$neg_i2"
+
+  # (i3) release-production.yml missing issues: write under jobs.release-please.permissions -> MUST FAIL
+  local neg_i3="${SANDBOX_DIR}/neg-i3"
+  cp -a "$repo_init" "$neg_i3"
+  sed -i '/^[[:space:]]*issues:[[:space:]]*write/d' "${neg_i3}/.github/workflows/release-production.yml"
+  run_neg_case "i3-prod-missing-issues-write" "$neg_i3"
+
+  # (i4) release-beta.yml missing permission-issues: write on create-github-app-token -> MUST FAIL
+  local neg_i4="${SANDBOX_DIR}/neg-i4"
+  cp -a "$repo_init" "$neg_i4"
+  sed -i '/^[[:space:]]*permission-issues:[[:space:]]*write/d' "${neg_i4}/.github/workflows/release-beta.yml"
+  run_neg_case "i4-beta-missing-permission-issues-write" "$neg_i4"
+
+  # (i5) release-production.yml missing permission-issues: write on create-github-app-token -> MUST FAIL
+  local neg_i5="${SANDBOX_DIR}/neg-i5"
+  cp -a "$repo_init" "$neg_i5"
+  sed -i '/^[[:space:]]*permission-issues:[[:space:]]*write/d' "${neg_i5}/.github/workflows/release-production.yml"
+  run_neg_case "i5-prod-missing-permission-issues-write" "$neg_i5"
+
+  # (i6) Regression: 'permissions: # comment' on release-please/attest jobs and sequence-first '- with:' step MUST PASS
+  local pos_i6="${SANDBOX_DIR}/pos-i6"
+  cp -a "$repo_init" "$pos_i6"
+  cat > "${pos_i6}/.github/workflows/release-beta.yml" <<'EOF'
+name: Release Beta (devel)
+on:
+  push:
+    branches: [devel]
+permissions: {}
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions: # inline comment after permissions key
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+    steps:
+      - with: # sequence-first with: block
+          client-id: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # ratchet:actions/create-github-app-token@v3.5.0
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # ratchet:googleapis/release-please-action@v5.0.4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          target-branch: devel
+          config-file: release-please-config-beta.json
+          manifest-file: .release-please-manifest-beta.json
+  attest-provenance:
+    needs: [release-please]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions: # inline comment on attestation permissions
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # ratchet:actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: '${{ runner.temp }}/release-artifacts/*'
+EOF
+  if run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" \
+      --dir "$pos_i6" --offline --codeowner example-user >/dev/null 2>&1; then
+    t_pass "6f(i6-permissions-comment-and-inline-with). verify_security.sh cleanly handles 'permissions: # comment' and sequence-first '- with:'"
+  else
+    t_fail "6f(i6-permissions-comment-and-inline-with). verify_security.sh false-failed on 'permissions: # comment' or sequence-first '- with:'"
+  fi
+
   # (j) Attestation job granted contents: write
   local neg_j="${SANDBOX_DIR}/neg-j"
   cp -a "$repo_init" "$neg_j"
@@ -1373,6 +1473,126 @@ EOF
     t_fail "6g. online verify_security.sh should FAIL on non-admin (Write role) bypass even with --allow-solo-bypass"
   else
     t_pass "6g. online verify_security.sh failed closed on non-admin (Write role) bypass actor"
+  fi
+
+  # Online Check 7.1: can_approve_pull_request_reviews=true -> FAIL without flag, PASS (0 WARN) with --allow-actions-pr-creation,
+  # and still FAIL when default_workflow_permissions == "write" even with --allow-actions-pr-creation
+  write_compliant_mock_fixtures "${mock_state}/api"
+  cat > "${mock_state}/api/actions_workflow_permissions.json" <<'EOF'
+{"default_workflow_permissions":"read","can_approve_pull_request_reviews":true}
+EOF
+  if run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" \
+      --dir "$repo_online" >/dev/null 2>&1; then
+    t_fail "6g. online verify_security.sh should FAIL when can_approve_pull_request_reviews == true without --allow-actions-pr-creation"
+  else
+    t_pass "6g. online verify_security.sh failed closed on can_approve_pull_request_reviews == true without --allow-actions-pr-creation"
+  fi
+
+  local pr_opt_json=""
+  if pr_opt_json="$(run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" \
+      --dir "$repo_online" --allow-actions-pr-creation --json)" && \
+     printf '%s' "$pr_opt_json" | jq -e '.summary.fail == 0 and .summary.warn == 0 and (.checks | any(.id == "7.1" and .status == "PASS"))' >/dev/null 2>&1; then
+    t_pass "6g. online verify_security.sh accepted can_approve_pull_request_reviews == true with --allow-actions-pr-creation (0 FAIL, 0 WARN)"
+  else
+    t_fail "6g. online verify_security.sh failed to accept can_approve_pull_request_reviews == true with --allow-actions-pr-creation"
+  fi
+
+  cat > "${mock_state}/api/actions_workflow_permissions.json" <<'EOF'
+{"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}
+EOF
+  if run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" \
+      --dir "$repo_online" --allow-actions-pr-creation >/dev/null 2>&1; then
+    t_fail "6g. online verify_security.sh should FAIL when default_workflow_permissions == 'write' even with --allow-actions-pr-creation"
+  else
+    t_pass "6g. online verify_security.sh still failed closed on default_workflow_permissions == 'write' with --allow-actions-pr-creation"
+  fi
+
+  # Online Check 7.1a: can_approve_pull_request_reviews=false + missing/present RELEASE_PLEASE_APP_* variable
+  write_compliant_mock_fixtures "${mock_state}/api"
+  local app_var_json=""
+  if app_var_json="$(run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" --dir "$repo_online" --json)" && \
+     printf '%s' "$app_var_json" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null 2>&1; then
+    t_pass "6g. online verify_security.sh emits 0 WARN when RELEASE_PLEASE_APP_CLIENT_ID is present"
+  else
+    t_fail "6g. online verify_security.sh emitted unexpected FAIL/WARN when RELEASE_PLEASE_APP_CLIENT_ID is present"
+  fi
+
+  cat > "${mock_state}/api/actions_variables.json" <<'EOF'
+{"total_count":2,"variables":[{"name":"OTHER_VAR","value":"1"}]}
+{"total_count":2,"variables":[{"name":"RELEASE_PLEASE_APP_CLIENT_ID","value":"Iv23liExampleClientId"}]}
+EOF
+  if app_var_json="$(run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" --dir "$repo_online" --json)" && \
+     printf '%s' "$app_var_json" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null 2>&1; then
+    t_pass "6g. online verify_security.sh finds RELEASE_PLEASE_APP_CLIENT_ID across paginated actions/variables responses (0 WARN)"
+  else
+    t_fail "6g. online verify_security.sh failed to detect RELEASE_PLEASE_APP_CLIENT_ID on page 2 of paginated actions/variables"
+  fi
+
+  cat > "${mock_state}/api/actions_variables.json" <<'EOF'
+{"total_count":0,"variables":[]}
+EOF
+  if app_var_json="$(run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" --dir "$repo_online" --json)" && \
+     printf '%s' "$app_var_json" | jq -e '.summary.fail == 0 and .summary.warn >= 1 and (.checks | any(.id == "7.1a" and .status == "WARN"))' >/dev/null 2>&1; then
+    t_pass "6g. online verify_security.sh emits advisory WARN (0 FAIL) when can_approve_pull_request_reviews=false and RELEASE_PLEASE_APP_* is absent"
+  else
+    t_fail "6g. online verify_security.sh did not emit expected advisory WARN for missing RELEASE_PLEASE_APP_* variable"
+  fi
+
+  rm -f "${mock_state}/api/actions_variables.json"
+  if app_var_json="$(run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/verify_security.sh" --dir "$repo_online" --json)" && \
+     printf '%s' "$app_var_json" | jq -e '.summary.fail == 0 and .summary.warn >= 1 and (.checks | any(.id == "7.1a" and .status == "WARN"))' >/dev/null 2>&1; then
+    t_pass "6g. online verify_security.sh handles actions/variables 404/error gracefully with advisory WARN (0 FAIL)"
+  else
+    t_fail "6g. online verify_security.sh failed instead of warning gracefully on actions/variables 404/error"
+  fi
+
+  # Mocked configure_github_security.sh payload verification (default false vs --allow-actions-pr-creation true)
+  write_compliant_mock_fixtures "${mock_state}/api"
+  : > "${mock_state}/api_writes.log"
+  if run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/configure_github_security.sh" \
+      --dir "$repo_online" --owner example-org --repo demo-app --codeowner example-user >/dev/null 2>&1; then
+    local default_wf_body=""
+    default_wf_body="$(awk '$1=="PUT" && $2=="repos/example-org/demo-app/actions/permissions/workflow" { $1=""; $2=""; sub(/^[[:space:]]+/, ""); print }' "${mock_state}/api_writes.log" | tail -n 1)"
+    if [[ -n "$default_wf_body" ]] && \
+       printf '%s' "$default_wf_body" | jq -e '.default_workflow_permissions == "read" and .can_approve_pull_request_reviews == false' >/dev/null 2>&1; then
+      t_pass "6g. configure_github_security.sh sends default_workflow_permissions=read and can_approve_pull_request_reviews=false by default"
+    else
+      t_fail "6g. configure_github_security.sh default workflow permissions payload mismatch: '${default_wf_body}'"
+    fi
+  else
+    t_fail "6g. configure_github_security.sh (default mode) exited non-zero under mocked gh"
+  fi
+
+  : > "${mock_state}/api_writes.log"
+  if run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/configure_github_security.sh" \
+      --dir "$repo_online" --owner example-org --repo demo-app --codeowner example-user --allow-actions-pr-creation >/dev/null 2>&1; then
+    local optin_wf_body=""
+    optin_wf_body="$(awk '$1=="PUT" && $2=="repos/example-org/demo-app/actions/permissions/workflow" { $1=""; $2=""; sub(/^[[:space:]]+/, ""); print }' "${mock_state}/api_writes.log" | tail -n 1)"
+    if [[ -n "$optin_wf_body" ]] && \
+       printf '%s' "$optin_wf_body" | jq -e '.default_workflow_permissions == "read" and .can_approve_pull_request_reviews == true' >/dev/null 2>&1; then
+      t_pass "6g. configure_github_security.sh sends default_workflow_permissions=read and can_approve_pull_request_reviews=true with --allow-actions-pr-creation"
+    else
+      t_fail "6g. configure_github_security.sh --allow-actions-pr-creation payload mismatch: '${optin_wf_body}'"
+    fi
+  else
+    t_fail "6g. configure_github_security.sh (--allow-actions-pr-creation) exited non-zero under mocked gh"
+  fi
+
+  # CLI option verification for init_repo.sh and retrofit_repo.sh (--allow-actions-pr-creation)
+  local repo_opt_init="${SANDBOX_DIR}/repo-opt-init"
+  local retrofit_no_apply_out=""
+  if "${SKILL_ROOT}/scripts/init_repo.sh" --help | grep -Fq -- "--allow-actions-pr-creation" && \
+     "${SKILL_ROOT}/scripts/retrofit_repo.sh" --help | grep -Fq -- "--allow-actions-pr-creation" && \
+     run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/init_repo.sh" \
+       --dir "$repo_opt_init" --skip-remote --non-interactive \
+       --owner example-org --repo demo-opt --codeowner example-user --allow-actions-pr-creation >/dev/null 2>&1 && \
+     retrofit_no_apply_out="$(run_sandboxed "$mock_bin" "${SKILL_ROOT}/scripts/retrofit_repo.sh" \
+       --dir "$repo_opt_init" --codeowner example-user --non-interactive --allow-actions-pr-creation 2>&1)" && \
+     grep -Fq -- "--allow-actions-pr-creation was passed without --apply-github-settings" <<<"$retrofit_no_apply_out" && \
+     ! grep -Fq -- "run verify_security.sh --allow-actions-pr-creation" <<<"$retrofit_no_apply_out"; then
+    t_pass "6g. init_repo.sh and retrofit_repo.sh document/accept --allow-actions-pr-creation and warn when --apply-github-settings is omitted"
+  else
+    t_fail "6g. init_repo.sh or retrofit_repo.sh failed --allow-actions-pr-creation --help, option parsing, or no-apply warning check"
   fi
 }
 

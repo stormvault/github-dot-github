@@ -21,6 +21,7 @@ Options:
   --initial-version VER          Initial stable release version (default: 0.1.0)
   --require-signatures           Enable commit signature requirement in GitHub Rulesets
   --no-require-signatures        Disable commit signature requirement in GitHub Rulesets (default)
+  --allow-actions-pr-creation    Set can_approve_pull_request_reviews=true so GITHUB_TOKEN can open release-please PRs (default: false; requires GitHub App)
   --include-optional-templates   Also install optional governance/SLSA L3 templates
   --skip-remote                  Initialize local repository only (skip GitHub repo creation & API config)
   --non-interactive              Never prompt; rely on flags, env vars, and deterministic defaults
@@ -53,6 +54,7 @@ main() {
   local initial_version="0.1.0"
   local require_signatures="false"
   local sig_flag_explicit="false"
+  local allow_actions_pr_creation="false"
   local include_optional="false"
   local skip_remote="false"
   local non_interactive="false"
@@ -102,6 +104,10 @@ main() {
       --no-require-signatures)
         require_signatures="false"
         sig_flag_explicit="true"
+        shift
+        ;;
+      --allow-actions-pr-creation)
+        allow_actions_pr_creation="true"
         shift
         ;;
       --include-optional-templates)
@@ -295,6 +301,7 @@ main() {
   if [[ "$skip_remote" == "true" ]]; then
     log_info "Local dual-branch initialization complete (--skip-remote)."
     log_info "Next: add SSH origin 'git@github.com:${owner}/${repo}.git', push 'main' and 'devel', set default branch to 'devel', and run configure_github_security.sh."
+    log_info "For release-please PR creation: configure a scoped GitHub App (Contents, Issues, and Pull requests: Read and write) via RELEASE_PLEASE_APP_CLIENT_ID + RELEASE_PLEASE_APP_PRIVATE_KEY (repo or org level), or pass --allow-actions-pr-creation."
     exit 0
   fi
 
@@ -331,11 +338,19 @@ main() {
   else
     sec_args+=(--no-require-signatures)
   fi
+  if [[ "$allow_actions_pr_creation" == "true" ]]; then
+    sec_args+=(--allow-actions-pr-creation)
+  fi
 
   log_info "Applying GitHub Actions permissions, Rulesets, and protected Environments..."
   "${SCRIPT_DIR}/configure_github_security.sh" "${sec_args[@]}"
 
   log_info "Repository '${owner}/${repo}' initialized and hardened successfully (default branch: devel)."
+  if [[ "$allow_actions_pr_creation" == "true" ]]; then
+    log_info "Next: --allow-actions-pr-creation enabled GITHUB_TOKEN PR creation (CODEOWNERS still guards approvals; GITHUB_TOKEN PRs do not auto-trigger required pull_request checks). For fully automated checks, configure a scoped GitHub App (Contents, Issues, and Pull requests: Read and write) or run verify_security.sh --allow-actions-pr-creation."
+  else
+    log_info "Next: configure a scoped release-please GitHub App (Contents, Issues, and Pull requests: Read and write) via RELEASE_PLEASE_APP_CLIENT_ID + RELEASE_PLEASE_APP_PRIVATE_KEY (repo or org level), or re-run configure_github_security.sh with --allow-actions-pr-creation."
+  fi
 }
 
 main "$@"

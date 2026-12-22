@@ -18,10 +18,11 @@ Options:
   --owner OWNER              GitHub repository owner (org or user)
   --repo REPO                GitHub repository name
   --codeowner USER           GitHub user handle for protected Environment reviewer (default: active gh user)
-  --require-signatures       Enable 'required_signatures' rule on main and devel Rulesets
-  --no-require-signatures    Disable 'required_signatures' rule on main and devel Rulesets (default)
-  --strict-no-bypass         Set bypass_actors to [] instead of allowing Repository Admin (role 5) bypass
-  -h, --help                 Show this help message
+  --require-signatures         Enable 'required_signatures' rule on main and devel Rulesets
+  --no-require-signatures      Disable 'required_signatures' rule on main and devel Rulesets (default)
+  --strict-no-bypass           Set bypass_actors to [] instead of allowing Repository Admin (role 5) bypass
+  --allow-actions-pr-creation  Set can_approve_pull_request_reviews=true so GITHUB_TOKEN can open release-please PRs (default: false; requires GitHub App)
+  -h, --help                   Show this help message
 EOF
 }
 
@@ -268,6 +269,26 @@ configure_environment() {
   return 0
 }
 
+check_release_please_app_readiness() {
+  local owner="$1"
+  local repo="$2"
+  local vars_json=""
+  local has_app_var="false"
+
+  if vars_json="$(gh api --paginate "repos/${owner}/${repo}/actions/variables" 2>/dev/null)"; then
+    if jq -se 'map(.variables // []) | add // [] | any(.name == "RELEASE_PLEASE_APP_CLIENT_ID" or .name == "RELEASE_PLEASE_APP_ID")' <<<"$vars_json" >/dev/null 2>&1; then
+      has_app_var="true"
+    fi
+  fi
+
+  if [[ "$has_app_var" != "true" ]]; then
+    log_warn "No repository-level RELEASE_PLEASE_APP_CLIENT_ID (or RELEASE_PLEASE_APP_ID) variable detected on ${owner}/${repo}."
+    log_warn "Because can_approve_pull_request_reviews=false blocks GITHUB_TOKEN from creating PRs, release-please will fail with HTTP 403 unless:"
+    log_warn "  1) (Recommended) You configure a scoped release-please GitHub App (Contents, Issues, and Pull requests: Read and write) via RELEASE_PLEASE_APP_CLIENT_ID + RELEASE_PLEASE_APP_PRIVATE_KEY at the repo or org level, OR"
+    log_warn "  2) You re-run configure_github_security.sh with --allow-actions-pr-creation (if org policy permits; note GITHUB_TOKEN PRs do not auto-trigger required pull_request checks)."
+  fi
+}
+
 main() {
   local target_dir="."
   local owner=""
@@ -275,6 +296,7 @@ main() {
   local codeowner=""
   local require_signatures="false"
   local strict_no_bypass="false"
+  local allow_actions_pr_creation="false"
 
   while (( $# > 0 )); do
     case "$1" in
@@ -308,6 +330,10 @@ main() {
         ;;
       --strict-no-bypass)
         strict_no_bypass="true"
+        shift
+        ;;
+      --allow-actions-pr-creation)
+        allow_actions_pr_creation="true"
         shift
         ;;
       -h|--help)
@@ -370,7 +396,10 @@ main() {
   log_info "Repository visibility: $([[ "$is_private" == "true" ]] && printf 'private' || printf 'public')"
 
   # 1-3. Actions permissions (general + workflow + public/private fork PR policy).
-  apply_repo_actions_permissions "$owner" "$repo" "$is_private"
+  apply_repo_actions_permissions "$owner" "$repo" "$is_private" "$allow_actions_pr_creation"
+  if [[ "$allow_actions_pr_creation" != "true" ]]; then
+    check_release_please_app_readiness "$owner" "$repo"
+  fi
 
   # 4. Idempotent Repository Rulesets.
   local plan_warnings=0

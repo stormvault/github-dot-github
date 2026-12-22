@@ -128,14 +128,16 @@ The required check `enforce-main-source-branch` (`.github/workflows/enforce-main
 
 ## Security-Lab-compliant GitHub App token architecture
 
-### Why `GITHUB_TOKEN` stalls `release-please` PR checks
+### Why `GITHUB_TOKEN` fails or stalls `release-please` PRs
 
-Per GitHub documentation (`actions-do-not-trigger-workflows.md`):
+Using `GITHUB_TOKEN` for `release-please` hits two separate GitHub platform restrictions:
 
-* Push events created with `GITHUB_TOKEN` do not trigger downstream `push` workflows (recursion guard).
-* Pull request events (`opened`, `synchronize`, `reopened`) created or updated with `GITHUB_TOKEN` put downstream workflows in an approval-required state until a maintainer clicks "Approve workflows to run" in the PR merge box, stalling required checks (`enforce-main-source-branch` and `workflow-security-audit`) on release PRs.
+* PR creation block (`can_approve_pull_request_reviews: false`): GitHub's single Actions workflow setting `can_approve_pull_request_reviews` ("Allow GitHub Actions to create and approve pull requests") gates both PR creation and PR review approval for `GITHUB_TOKEN`. Under the hardened default (`can_approve_pull_request_reviews: false`), `release-please` fails with HTTP 403 (`GitHub Actions is not permitted to create or approve pull requests`) on `POST /repos/{owner}/{repo}/pulls`, even when the job grants `pull-requests: write`.
+* Workflow recursion guard (`actions-do-not-trigger-workflows.md`): events created by `GITHUB_TOKEN` (including `push` events and `pull_request` events such as `opened`, `synchronize`, and `reopened`) do not trigger downstream workflow runs. Even when `can_approve_pull_request_reviews: true` is enabled via `--allow-actions-pr-creation` or organization settings, `GITHUB_TOKEN`-created release PRs will not auto-trigger required checks (`workflow-security-audit` and `enforce-main-source-branch`), leaving them pending until a maintainer manually closes and reopens the PR or pushes a commit.
 
-Minting a short-lived GitHub App installation token via `actions/create-github-app-token@v3.5.0` triggers CI checks automatically without classic PATs or personal user attribution, and automatically revokes the installation token in the action's `post` step (`skip-token-revoke: false`).
+User personal access tokens (classic or fine-grained PATs) are not a valid substitute on `main`: PAT-authored PRs report `PR_USER_TYPE == "User"`, which `enforce-main-source-branch.yml` rejects on `main` (it permits only `PR_USER_TYPE == "Bot"` for `release-please--branches--main`), and PATs tie automation to an individual account.
+
+Minting a short-lived GitHub App installation token via `actions/create-github-app-token@v3.5.0` opens PRs as a `Bot` account, works while keeping `can_approve_pull_request_reviews: false`, triggers downstream CI checks and tag workflows automatically, and revokes the installation token in the action's `post` step (`skip-token-revoke: false`).
 
 ### Context availability rule and the `HAS_RELEASE_PLEASE_APP_KEY` env pattern
 
@@ -147,7 +149,9 @@ Per GitHub documentation (`contexts.md`, lines 97, 100, and 110):
 
 ### Least-privilege workflow pattern with `github.token` fallback
 
-Configure the GitHub App with repository permissions `Contents: Read and write` and `Pull requests: Read and write` only (never `Workflows: write`). In `actions/create-github-app-token@v3.5.0`, `client-id` replaces deprecated `app-id`; passing `vars.RELEASE_PLEASE_APP_CLIENT_ID || vars.RELEASE_PLEASE_APP_ID` accepts either a modern Client ID (`Iv...`) or a legacy numeric App ID, while `permission-contents: write` and `permission-pull-requests: write` down-scope the minted token. For private org-owned GitHub Apps, `v3.5.0` also supports keyless OIDC by granting `id-token: write`, passing `client-id`, and omitting `private-key`.
+Configure the GitHub App with repository permissions `Contents: Read and write`, `Issues: Read and write` (required by `release-please` to create and apply `autorelease: pending` and `autorelease: tagged` labels), and `Pull requests: Read and write` only (never `Workflows: write`). In `actions/create-github-app-token@v3.5.0`, `client-id` replaces deprecated `app-id`; passing `vars.RELEASE_PLEASE_APP_CLIENT_ID || vars.RELEASE_PLEASE_APP_ID` accepts either a modern Client ID (`Iv...`) or a legacy numeric App ID, while `permission-contents: write`, `permission-issues: write`, and `permission-pull-requests: write` down-scope the minted token.
+
+Keyless OIDC option: `actions/create-github-app-token@v3.5.0` supports keyless OIDC for private organization-owned GitHub Apps when `id-token: write` is added to the job's `permissions:`, `client-id` is passed, `private-key` is omitted, and the `env.HAS_RELEASE_PLEASE_APP_KEY == 'true'` guard on the `app-token` step is removed or adjusted for OIDC. The default templates shipped by `/github-dot-github` use least-privilege private-key authentication without granting `id-token: write` to the `release-please` job.
 
 ```yaml
 permissions: {}
@@ -157,6 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     env:
       HAS_RELEASE_PLEASE_APP_KEY: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY != '' }}
@@ -177,7 +182,14 @@ jobs:
           client-id: ${{ vars.RELEASE_PLEASE_APP_CLIENT_ID || vars.RELEASE_PLEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
           permission-contents: write
+          permission-issues: write
           permission-pull-requests: write
+
+      - name: Warn on GITHUB_TOKEN fallback when GitHub App token is unconfigured
+        if: steps.app-token.outputs.token == ''
+        run: |
+          set -euo pipefail
+          echo "::warning::No RELEASE_PLEASE_APP_* GitHub App token was minted; falling back to GITHUB_TOKEN. PR creation with GITHUB_TOKEN fails with HTTP 403 unless 'Allow GitHub Actions to create and approve pull requests' (can_approve_pull_request_reviews: true) is enabled in repo/org Actions settings (or provisioned with --allow-actions-pr-creation). Note that GITHUB_TOKEN PRs do not auto-trigger required pull_request checks; configure a scoped GitHub App (Contents, Issues, Pull requests: Read and write) for fully automated hardened releases."
 
       - name: Run release-please
         id: release
@@ -189,14 +201,14 @@ jobs:
           manifest-file: .release-please-manifest-beta.json
 ```
 
-If neither App variable nor secret is configured, the `app-token` step skips and `release-please` falls back to `github.token` without failing.
+If neither App variable nor secret is configured, the `app-token` step skips, the preflight warning step logs the fallback caveat, and `release-please` falls back to `github.token`. That fallback only opens PRs when `can_approve_pull_request_reviews: true` is enabled in repository or organization Actions settings (for example via `--allow-actions-pr-creation`, unless an org policy locks it to `false`); under the hardened default (`can_approve_pull_request_reviews: false`), `release-please` fails with HTTP 403 on PR creation. Even with `can_approve_pull_request_reviews: true`, `GITHUB_TOKEN`-created PRs do not auto-trigger `pull_request` workflows and require a manual close/reopen or commit push for required checks to run.
 
 ### Job isolation across release workflows
 
 Because `release-please-action` uses GitHub's REST and GraphQL APIs exclusively, the `release-please` job performs no `actions/checkout`. Downstream build, attestation, and asset publication run in isolated jobs gated on `release_created == 'true' || releases_created == 'true'`:
 
 * `manual-approval` (when triggered via `workflow_dispatch`): bound to `environment: beta-release` or `environment: production-release` so manual runs require CODEOWNER approval.
-* `release-please`: `permissions: { contents: write, pull-requests: write }`, zero checkout.
+* `release-please`: `permissions: { contents: write, issues: write, pull-requests: write }`, zero checkout.
 * `build-artifact`: `permissions: { contents: read }`, checks out `${{ needs.release-please.outputs.sha || github.sha }}` with `persist-credentials: false`, produces a deterministic archive and `SHA256SUMS`, and uploads via SHA-pinned `actions/upload-artifact@v7.0.2`.
 * `attest-provenance`: bound to `environment: beta-release` or `environment: production-release`, `permissions: { id-token: write, attestations: write, contents: read }` (explicitly no `contents: write`), downloads artifacts to `${{ runner.temp }}/release-artifacts` via SHA-pinned `actions/download-artifact@v8.0.2`, and signs provenance via SHA-pinned `actions/attest-build-provenance@v4.2.2`.
 * `attach-release-assets` (`release-production.yml` only): `permissions: { contents: write }`, downloads verified artifacts into `${{ runner.temp }}/release-artifacts`, and uploads assets to the GitHub Release via `gh release upload` using `env:` variables (`GH_TOKEN`, `TAG_NAME`).

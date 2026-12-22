@@ -141,7 +141,7 @@ Note: `slsa-framework/slsa-github-generator` (`v2.1.0`, `f7dd8c54c2067bafc12ca7a
   --codeowner <CODEOWNER>
 ```
 
-Add `--include-optional-templates` for `ACCESSIBILITY.md`, `FUNDING.yml`, `VULNERABILITY_REPORT.yml`, `secret_scanning.yml`, and `slsa-l3-watcher.yml`, or `--skip-remote` for local-only staging.
+Add `--include-optional-templates` for `ACCESSIBILITY.md`, `FUNDING.yml`, `VULNERABILITY_REPORT.yml`, `secret_scanning.yml`, and `slsa-l3-watcher.yml`, `--allow-actions-pr-creation` to opt into `GITHUB_TOKEN` PR creation without a GitHub App (see [Release authentication](#release-authentication)), or `--skip-remote` for local-only staging.
 
 ### Mode 2: Retrofit and audit an existing repository
 
@@ -153,6 +153,16 @@ Add `--include-optional-templates` for `ACCESSIBILITY.md`, `FUNDING.yml`, `VULNE
 
 ./scripts/verify_security.sh --dir /path/to/<EXISTING_REPO>
 ```
+
+Pass `--allow-actions-pr-creation` to `retrofit_repo.sh`, `configure_github_security.sh`, and `verify_security.sh` when intentionally running `release-please` with `GITHUB_TOKEN` instead of a GitHub App.
+
+### Release authentication
+
+By default, provisioning scripts set `can_approve_pull_request_reviews: false`, which blocks `GITHUB_TOKEN` from both creating and approving pull requests (even when a workflow declares `pull-requests: write`). Without a GitHub App, `release-please` fails with HTTP 403 when opening a release PR:
+
+* Recommended hardened default: create a least-privilege GitHub App with repository permissions `Contents: Read and write`, `Issues: Read and write` (for `autorelease: pending` and `autorelease: tagged` labels), and `Pull requests: Read and write`, install it on `<OWNER>/<REPO>`, and store `RELEASE_PLEASE_APP_CLIENT_ID` (variable) and `RELEASE_PLEASE_APP_PRIVATE_KEY` (secret). Release PRs open as a `Bot` account and trigger required CI checks automatically.
+* Opt-in `GITHUB_TOKEN` mode (`--allow-actions-pr-creation`): supported on `init_repo.sh`, `retrofit_repo.sh`, `configure_github_security.sh`, and `verify_security.sh`. Sets `can_approve_pull_request_reviews: true` while keeping `default_workflow_permissions: "read"` and `require_code_owner_review: true` to guard PR approvals. If an organization policy locks `can_approve_pull_request_reviews: false`, repo-level API updates return HTTP 409 and an organization admin must enable it in org Actions settings or use a GitHub App. Because of GitHub's `GITHUB_TOKEN` recursion guard, `GITHUB_TOKEN`-created PRs do not auto-trigger `pull_request` workflows (`workflow-security-audit`, `enforce-main-source-branch`), so a maintainer must close and reopen the release PR or push a commit to run required checks.
+* Personal access tokens (PATs) are discouraged and fail `enforce-main-source-branch.yml` on `main` because PAT-opened PRs have `PR_USER_TYPE == "User"` rather than `"Bot"`.
 
 ### Mode 3: Provision account-level `.github` or `.github-private`
 

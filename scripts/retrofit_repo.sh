@@ -15,9 +15,10 @@ Options:
   --dir PATH                 Existing repository directory to audit & retrofit (default: .)
   --codeowner USER           GitHub handle for CODEOWNERS and protected Environment reviewer
   --apply-github-settings    Apply remote GitHub Actions perms, Rulesets, and Environments
-  --require-signatures       Enable commit signature requirement when applying GitHub settings
-  --no-require-signatures    Disable commit signature requirement when applying GitHub settings (default)
-  --force                    Overwrite existing .github/ and release-please files instead of preserving them
+  --require-signatures         Enable commit signature requirement when applying GitHub settings
+  --no-require-signatures      Disable commit signature requirement when applying GitHub settings (default)
+  --allow-actions-pr-creation  Set can_approve_pull_request_reviews=true when applying GitHub settings (default: false; requires GitHub App)
+  --force                      Overwrite existing .github/ and release-please files instead of preserving them
   --non-interactive          Never prompt; apply SSH conversion and defaults automatically
   -h, --help                 Show this help message
 EOF
@@ -40,6 +41,7 @@ main() {
   local codeowner=""
   local apply_github_settings="false"
   local require_signatures="false"
+  local allow_actions_pr_creation="false"
   local force="false"
   local non_interactive="false"
 
@@ -65,6 +67,10 @@ main() {
         ;;
       --no-require-signatures)
         require_signatures="false"
+        shift
+        ;;
+      --allow-actions-pr-creation)
+        allow_actions_pr_creation="true"
         shift
         ;;
       --force)
@@ -279,11 +285,20 @@ main() {
     else
       sec_args+=(--no-require-signatures)
     fi
+    if [[ "$allow_actions_pr_creation" == "true" ]]; then
+      sec_args+=(--allow-actions-pr-creation)
+    fi
     "${SCRIPT_DIR}/configure_github_security.sh" "${sec_args[@]}"
+  elif [[ "$allow_actions_pr_creation" == "true" ]]; then
+    log_warn "--allow-actions-pr-creation was passed without --apply-github-settings; remote GitHub Actions permissions were not modified."
   fi
 
   log_info "Retrofit summary for ${owner}/${repo}: ${installed_count} file(s) installed, ${preserved_count} existing file(s) preserved."
-  log_info "Next: inspect 'git -C \"${abs_dir}\" status', commit your changes, push 'main' & 'devel', and run verify_security.sh."
+  if [[ "$apply_github_settings" == "true" && "$allow_actions_pr_creation" == "true" ]]; then
+    log_info "Next: inspect 'git -C \"${abs_dir}\" status', commit your changes, push 'main' & 'devel', and run verify_security.sh --allow-actions-pr-creation (note: GITHUB_TOKEN PRs do not auto-trigger required pull_request checks; configure a scoped GitHub App with Contents, Issues, and Pull requests: Read and write for fully automated checks)."
+  else
+    log_info "Next: inspect 'git -C \"${abs_dir}\" status', commit your changes, push 'main' & 'devel', configure a scoped release-please GitHub App (Contents, Issues, and Pull requests: Read and write; RELEASE_PLEASE_APP_CLIENT_ID + RELEASE_PLEASE_APP_PRIVATE_KEY at repo or org level) or re-run with --apply-github-settings --allow-actions-pr-creation, and run verify_security.sh."
+  fi
 }
 
 main "$@"
